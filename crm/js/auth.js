@@ -29,6 +29,11 @@ function normalizeEmail(email) {
   return (email || "").trim().toLowerCase();
 }
 
+// Email verification exemption applies strictly to the primary admin account.
+function isEmailVerificationExempt(user) {
+  return normalizeEmail(user?.email) === ADMIN_EMAIL;
+}
+
 function showAlert(el, message, type = "error") {
   if (!el) return;
   el.textContent = message;
@@ -78,7 +83,7 @@ export function requireAuthenticatedSession(onReady) {
     }
 
     await user.reload();
-    if (!user.emailVerified) {
+    if (!user.emailVerified && !isEmailVerificationExempt(user)) {
       await signOut(auth);
       window.location.replace("./index.html?verify=required");
       return;
@@ -167,7 +172,7 @@ function initAuthPage() {
       const cred = await signInWithEmailAndPassword(auth, email, password);
       await cred.user.reload();
 
-      if (!cred.user.emailVerified) {
+      if (!cred.user.emailVerified && !isEmailVerificationExempt(cred.user)) {
         lastUnverifiedUser = cred.user;
         resendBtn?.classList.remove("hidden");
         await signOut(auth);
