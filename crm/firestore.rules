@@ -1,0 +1,154 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function hasUserDoc() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActive() {
+      return isVerified()
+        && hasUserDoc()
+        && userData().status == "active";
+    }
+
+    function isAdmin() {
+      return isActive() && userData().role == "admin";
+    }
+
+    function isManagement() {
+      return isActive() && userData().role == "management";
+    }
+
+    function isStaff() {
+      return isActive() && (userData().role == "admin" || userData().role == "management");
+    }
+
+    function isEmployee() {
+      return isActive() && userData().role == "employee";
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    // Default deny for everything not explicitly matched
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Users collection: users can read their own profile; only admin can manage roles/status
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        || (
+          isOwner(uid)
+          && request.resource.data.role == resource.data.role
+          && request.resource.data.status == resource.data.status
+          && request.resource.data.email == resource.data.email
+        );
+    }
+
+    // Single-use employee onboarding codes: never listable or readable by regular users
+    match /employeeCodes/{codeId} {
+      allow read, write: if isAdmin();
+    }
+
+    // Audit and activity logs: append-only for active users, full read for admin
+    match /activityLogs/{logId} {
+      allow read: if isAdmin();
+      allow create: if isActive()
+        && request.resource.data.actorUid == request.auth.uid;
+      allow update, delete: if false;
+    }
+
+    // Leads: management/admin full access; employees only assigned leads
+    match /leads/{leadId} {
+      allow read: if isStaff()
+        || (isEmployee() && resource.data.assignedTo == request.auth.uid);
+      allow create: if isStaff()
+        || (isEmployee() && request.resource.data.assignedTo == request.auth.uid);
+      allow update: if isStaff()
+        || (isEmployee() && resource.data.assignedTo == request.auth.uid);
+      allow delete: if isAdmin();
+    }
+
+    // Projects
+    match /projects/{projectId} {
+      allow read: if isStaff()
+        || (isEmployee() && request.auth.uid in resource.data.teamUids);
+      allow create, update: if isStaff();
+      allow delete: if isAdmin();
+    }
+
+    // Attendance
+    match /attendance/{recordId} {
+      allow read: if isStaff() || (isActive() && resource.data.userId == request.auth.uid);
+      allow create: if isActive() && request.resource.data.userId == request.auth.uid;
+      allow update: if isAdmin()
+        || (isManagement() && resource.data.userId != request.auth.uid);
+      allow delete: if isAdmin();
+    }
+
+    // Leaves
+    match /leaves/{leaveId} {
+      allow read: if isStaff() || (isActive() && resource.data.userId == request.auth.uid);
+      allow create: if isActive() && request.resource.data.userId == request.auth.uid;
+      allow update: if isStaff() || isAdmin();
+      allow delete: if isAdmin();
+    }
+
+    // Salary & payslips (strictly private)
+    match /salaries/{recordId} {
+      allow read: if isAdmin() || (isActive() && resource.data.userId == request.auth.uid);
+      allow create, update, delete: if isAdmin();
+    }
+
+    // Proposals & invoices
+    match /invoices/{docId} {
+      allow read, create, update: if isStaff();
+      allow delete: if isAdmin();
+    }
+
+    // Performance (targets, KPIs, EOD reports)
+    match /performance/{docId} {
+      allow read: if isStaff() || (isActive() && resource.data.userId == request.auth.uid);
+      allow create: if isActive() && request.resource.data.userId == request.auth.uid;
+      allow update: if isStaff() || (isActive() && resource.data.userId == request.auth.uid);
+      allow delete: if isAdmin();
+    }
+
+    // Helpdesk tickets
+    match /tickets/{ticketId} {
+      allow read: if isStaff() || (isActive() && resource.data.createdBy == request.auth.uid);
+      allow create: if isActive() && request.resource.data.createdBy == request.auth.uid;
+      allow update: if isStaff() || (isActive() && resource.data.createdBy == request.auth.uid);
+      allow delete: if isAdmin();
+    }
+
+    // Announcements
+    match /announcements/{announcementId} {
+      allow read: if isActive();
+      allow create, update: if isStaff();
+      allow delete: if isAdmin();
+    }
+
+    // Full backup metadata/snapshots (admin only)
+    match /backups/{backupId} {
+      allow read, write: if isAdmin();
+    }
+  }
+}
