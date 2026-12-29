@@ -1,4 +1,4 @@
-// Final MNC Leaves module: 10 leave types, Firestore-backed country/state policies,
+// Final VIP MNC Leaves module: 10 leave types, Firestore-backed country/state policies,
 // 2027 IND/US/AUS/Canada holiday calendars with Admin CRUD, Sat-Sun off, drawer, timeline, and VPI chart
 import { db } from "./firebase-config.js";
 import { logActivity } from "./auth.js";
@@ -160,7 +160,7 @@ function escapeHtml(value) {
 
 function isWeekend(dateObj) {
   const day = dateObj.getDay();
-  return day === 0 || day === 6; // Saturday & Sunday off
+  return day === 0 || day === 6;
 }
 
 function parseDateSafe(val) {
@@ -169,7 +169,7 @@ function parseDateSafe(val) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-function calculateLeaveDays({ startDate, endDate, region, holidayDatesSet, halfDay }) {
+function calculateLeaveDays({ startDate, endDate, holidayDatesSet, halfDay }) {
   const start = parseDateSafe(startDate);
   const end = parseDateSafe(endDate);
   if (!start || !end || end < start) return 0;
@@ -204,45 +204,52 @@ function circularRingSvg(used, quota, color) {
   const safeQuota = Math.max(Number(quota || 0), 1);
   const remaining = Math.max(0, Number(quota || 0) - Number(used || 0));
   const pct = Math.min(100, Math.round((remaining / safeQuota) * 100));
-  const radius = 26;
+  const radius = 28;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference - (pct / 100) * circumference;
 
   return `
-    <div class="ring-wrap" style="--ring-color:${color};">
-      <svg width="68" height="68" viewBox="0 0 68 68" aria-hidden="true">
-        <circle cx="34" cy="34" r="${radius}" fill="none" stroke="rgba(148,163,184,0.2)" stroke-width="6" />
+    <div style="position:relative;width:72px;height:72px;flex-shrink:0;display:grid;place-items:center;">
+      <svg width="72" height="72" viewBox="0 0 72 72" aria-hidden="true">
+        <circle cx="36" cy="36" r="${radius}" fill="none" stroke="#e2e8f0" stroke-width="6.5" />
         <circle
-          cx="34" cy="34" r="${radius}" fill="none"
-          stroke="${color}" stroke-width="6" stroke-linecap="round"
+          cx="36" cy="36" r="${radius}" fill="none"
+          stroke="${color}" stroke-width="6.5" stroke-linecap="round"
           stroke-dasharray="${circumference.toFixed(2)}"
           stroke-dashoffset="${dashOffset.toFixed(2)}"
-          transform="rotate(-90 34 34)"
+          transform="rotate(-90 36 36)"
         />
       </svg>
-      <div class="ring-label">${remaining}d</div>
+      <span style="position:absolute;font-size:12px;font-weight:700;color:#0f172a;">${pct}%</span>
     </div>
   `;
 }
 
 function statusBadge(status) {
   const s = (status || "pending").toLowerCase();
-  if (s === "approved") return `<span class="badge badge-approved">Approved</span>`;
-  if (s === "rejected") return `<span class="badge badge-rejected">Rejected</span>`;
-  return `<span class="badge badge-pending">Pending</span>`;
+  if (s === "approved") {
+    return `<span class="badge" style="background:#dcfce7;color:#166534;border:1px solid #86efac;">Approved</span>`;
+  }
+  if (s === "rejected") {
+    return `<span class="badge" style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;">Rejected</span>`;
+  }
+  return `<span class="badge" style="background:#fef3c7;color:#92400e;border:1px solid #fcd34d;">Pending</span>`;
 }
 
 function timelineHtml(leave) {
   const status = (leave.status || "pending").toLowerCase();
   const managerDone = status === "approved" || status === "rejected";
   const finalLabel = status === "rejected" ? "Rejected" : status === "approved" ? "Approved" : "Final";
+  const finalBg = status === "approved" ? "#dcfce7" : status === "rejected" ? "#fee2e2" : "#f1f5f9";
+  const finalColor = status === "approved" ? "#166534" : status === "rejected" ? "#991b1b" : "#475569";
+
   return `
-    <div class="leave-timeline">
-      <span class="tl-step done">Applied</span>
-      <span class="tl-line ${managerDone ? "done" : ""}"></span>
-      <span class="tl-step ${managerDone ? "done" : ""}">Manager</span>
-      <span class="tl-line ${status === "approved" ? "done" : ""}"></span>
-      <span class="tl-step ${status === "approved" ? "done" : status === "rejected" ? "rejected" : ""}">${finalLabel}</span>
+    <div style="display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;white-space:nowrap;">
+      <span style="padding:3px 8px;border-radius:999px;background:#e0f2fe;color:#0369a1;">Applied</span>
+      <span style="width:12px;height:2px;background:${managerDone ? "#0f766e" : "#cbd5e1"};"></span>
+      <span style="padding:3px 8px;border-radius:999px;background:${managerDone ? "#ccfbf1" : "#f1f5f9"};color:${managerDone ? "#0f766e" : "#64748b"};">Review</span>
+      <span style="width:12px;height:2px;background:${status === "approved" ? "#16a34a" : status === "rejected" ? "#dc2626" : "#cbd5e1"};"></span>
+      <span style="padding:3px 8px;border-radius:999px;background:${finalBg};color:${finalColor};">${finalLabel}</span>
     </div>
   `;
 }
@@ -269,18 +276,18 @@ export async function render({ container, actionsEl, user, profile }) {
   let calendarMonth = "2027-01";
 
   actionsEl.innerHTML = `
-    <select id="leaveRegionFilter" class="input-field input-sm" aria-label="Country Policy">
+    <select id="leaveRegionFilter" class="input-field input-sm" style="width:auto;" aria-label="Country Policy">
       <option value="IND" ${region === "IND" ? "selected" : ""}>India (IND)</option>
       <option value="US" ${region === "US" ? "selected" : ""}>United States (US)</option>
       <option value="AUS" ${region === "AUS" ? "selected" : ""}>Australia (AUS)</option>
       <option value="CAN" ${region === "CAN" ? "selected" : ""}>Canada (CAN)</option>
     </select>
-    <input id="leaveCalMonth" type="month" class="input-field input-sm" value="${escapeHtml(calendarMonth)}" />
-    <button type="button" id="openApplyLeaveBtn" class="btn-primary">+ Apply Leave</button>
+    <input id="leaveCalMonth" type="month" class="input-field input-sm" style="width:auto;" value="${escapeHtml(calendarMonth)}" />
+    <button type="button" id="openApplyLeaveBtn" class="btn-primary" style="white-space:nowrap;">+ Apply Leave</button>
   `;
 
   const loadView = async () => {
-    container.innerHTML = `<section class="glass-card p-24"><p class="muted-text">Loading 2027 leave policies &amp; calendars...</p></section>`;
+    container.innerHTML = `<section class="glass-card p-24"><p class="muted-text">Loading Webnocks executive leave suite...</p></section>`;
 
     const leavesQuery = isManagement
       ? collection(db, "leaves")
@@ -315,7 +322,6 @@ export async function render({ container, actionsEl, user, profile }) {
     const activePolicy = policyMap.get(region) || DEFAULT_POLICIES.IND;
     const quotas = activePolicy.quotas;
 
-    // Holidays: Firestore overrides/custom entries merged with 2027 defaults
     const customHolidays = holidaysSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
     const regionCustomHolidays = customHolidays.filter((h) => (h.region || "").toUpperCase() === region);
     const deletedDates = new Set(
@@ -350,11 +356,11 @@ export async function render({ container, actionsEl, user, profile }) {
 
     const totalUsedForVpi = usedByType.casual + usedByType.sick + usedByType.earned;
     const vpiRows = buildVpiChart(totalUsedForVpi);
+    const activeVpi = vpiRows.find((r) => r.active) || vpiRows[0];
 
     const todayIso = new Date().toISOString().slice(0, 10);
     const upcomingHoliday = holidays.find((h) => h.date >= todayIso) || holidays[0] || { name: "None", date: "-" };
 
-    // Team calendar absences
     const absenceByDate = new Map();
     allLeaves
       .filter((l) => l.status === "approved" || l.status === "pending")
@@ -381,71 +387,98 @@ export async function render({ container, actionsEl, user, profile }) {
     const daysCount = new Date(year, monthIndex + 1, 0).getDate();
 
     const calCells = [];
-    for (let i = 0; i < firstWeekday; i += 1) calCells.push(`<div class="cal-cell cal-empty"></div>`);
+    for (let i = 0; i < firstWeekday; i += 1) {
+      calCells.push(`<div style="min-height:66px;border-radius:10px;background:#f8fafc;border:1px dashed #e2e8f0;"></div>`);
+    }
     for (let d = 1; d <= daysCount; d += 1) {
       const key = `${yStr}-${mStr}-${String(d).padStart(2, "0")}`;
       const dt = new Date(year, monthIndex, d);
       const weekend = isWeekend(dt);
       const hol = holidayByDate.get(key);
       const absentees = absenceByDate.get(key) || [];
-      const cls = [
-        "cal-cell",
-        weekend ? "cal-weekend" : "",
-        hol ? "cal-holiday" : "",
-        absentees.length ? "cal-absent" : ""
-      ].filter(Boolean).join(" ");
+
+      const bg = hol ? "#fef2f2" : weekend ? "#f8fafc" : absentees.length ? "#f0fdfa" : "#ffffff";
+      const border = hol ? "#fecaca" : absentees.length ? "#99f6e4" : "#e2e8f0";
+      const tagText = hol ? "Holiday" : weekend ? "Off" : absentees.length ? `${absentees.length} away` : "";
+      const tagColor = hol ? "#b91c1c" : weekend ? "#64748b" : "#0f766e";
 
       calCells.push(`
-        <div class="${cls}" title="${escapeHtml(hol?.name || (weekend ? "Sat/Sun Off" : absentees.join(", ")))}">
-          <div class="cal-day">${d}</div>
-          <div class="cal-tag">${escapeHtml(hol ? "Holiday" : weekend ? "Off" : absentees.length ? `${absentees.length} away` : "")}</div>
+        <div title="${escapeHtml(hol?.name || (weekend ? "Sat/Sun Off" : absentees.join(", ")))}" style="min-height:66px;padding:8px;border-radius:10px;background:${bg};border:1px solid ${border};display:flex;flex-direction:column;justify-content:space-between;">
+          <span style="font-size:12px;font-weight:700;color:#0f172a;">${d}</span>
+          <span style="font-size:10px;font-weight:600;color:${tagColor};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(tagText)}</span>
         </div>
       `);
     }
 
     const topRings = [
-      { key: "casual", label: "Casual", color: "#38bdf8" },
-      { key: "sick", label: "Sick", color: "#f59e0b" },
-      { key: "earned", label: "Earned", color: "#2dd4bf" }
+      { key: "casual", label: "Casual Leave", color: "#0284c7" },
+      { key: "sick", label: "Sick Leave", color: "#d97706" },
+      { key: "earned", label: "Earned Leave", color: "#0f766e" }
     ];
 
     container.innerHTML = `
-      <section class="balance-grid">
-        ${topRings.map((r) => `
-          <article class="glass-card balance-card">
-            ${circularRingSvg(usedByType[r.key], quotas[r.key] ?? 0, r.color)}
-            <div>
-              <div class="stat-label">${r.label} Leave</div>
-              <div class="stat-value">${Math.max(0, (quotas[r.key] ?? 0) - usedByType[r.key])} / ${quotas[r.key] ?? 0}</div>
-              <div class="stat-meta">${escapeHtml(activePolicy.country)} • ${escapeHtml(activePolicy.state || "Policy")}</div>
-            </div>
-          </article>
-        `).join("")}
-        <article class="glass-card balance-card holiday-spotlight">
-          <div>
-            <div class="stat-label">Upcoming 2027 Holiday (${escapeHtml(region)})</div>
-            <div class="holiday-name">${escapeHtml(upcomingHoliday.name)}</div>
-            <div class="stat-meta">${escapeHtml(upcomingHoliday.date)} • Sat–Sun Off</div>
+      <section style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;">
+        ${topRings.map((r) => {
+          const q = quotas[r.key] ?? 0;
+          const rem = Math.max(0, q - (usedByType[r.key] ?? 0));
+          return `
+            <article class="glass-card" style="padding:18px;display:flex;align-items:center;gap:14px;border-left:4px solid ${r.color};">
+              ${circularRingSvg(usedByType[r.key], q, r.color)}
+              <div>
+                <div class="stat-label">${r.label}</div>
+                <div style="font-size:20px;font-weight:700;color:#0f172a;margin-top:2px;">${rem} <span style="font-size:13px;font-weight:500;color:#64748b;">/ ${q}d</span></div>
+                <div class="stat-meta">${escapeHtml(activePolicy.country)} · ${escapeHtml(activePolicy.state || "Policy")}</div>
+              </div>
+            </article>
+          `;
+        }).join("")}
+
+        <article class="glass-card" style="padding:18px;display:flex;flex-direction:column;justify-content:space-between;background:linear-gradient(135deg,#0f172a 0%,#134e4a 100%);color:#ffffff;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <span style="font-size:11px;letter-spacing:0.06em;text-transform:uppercase;opacity:0.8;">2027 Holiday &amp; VPI</span>
+            <span style="padding:3px 9px;border-radius:999px;background:rgba(255,255,255,0.16);font-size:11px;font-weight:600;">${escapeHtml(activeVpi.factor)}</span>
+          </div>
+          <div style="margin-top:10px;">
+            <div style="font-size:16px;font-weight:700;">${escapeHtml(upcomingHoliday.name)}</div>
+            <div style="font-size:12px;opacity:0.85;margin-top:2px;">${escapeHtml(upcomingHoliday.date)} · Sat–Sun Off</div>
           </div>
         </article>
       </section>
 
-      <section class="glass-card p-20 mt-20">
-        <h3>All Leave Balances (${escapeHtml(region)} — ${escapeHtml(activePolicy.state || "Standard")})</h3>
-        <div class="quota-chips mt-12">
+      <section class="glass-card p-24 mt-20">
+        <div class="section-header">
+          <div>
+            <h3>Executive Leave Quotas (${escapeHtml(region)} — ${escapeHtml(activePolicy.state || "Standard")})</h3>
+            <p class="muted-text small-text" style="margin-top:4px;">Remaining vs annual allocation across all 10 MNC categories</p>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(165px,1fr));gap:10px;margin-top:14px;">
           ${LEAVE_TYPES.map((t) => {
             const q = quotas[t.key] ?? 0;
             const u = usedByType[t.key] ?? 0;
             const rem = Math.max(0, q - u);
-            return `<div class="quota-chip"><span>${t.label}</span><strong>${rem}/${q}</strong></div>`;
+            const pct = q > 0 ? Math.min(100, Math.round((rem / q) * 100)) : 0;
+            return `
+              <div style="padding:12px 14px;border-radius:12px;background:#f8fafc;border:1px solid #e2e8f0;">
+                <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;">
+                  <span style="font-weight:600;color:#334155;">${escapeHtml(t.label)}</span>
+                  <strong style="color:#0f172a;">${rem}/${q}</strong>
+                </div>
+                <div style="height:5px;border-radius:999px;background:#e2e8f0;margin-top:8px;overflow:hidden;">
+                  <div style="width:${pct}%;height:100%;background:#0f766e;border-radius:999px;"></div>
+                </div>
+              </div>
+            `;
           }).join("")}
         </div>
       </section>
 
       <section class="glass-card p-24 mt-20">
         <div class="section-header">
-          <h3>Leave Requests &amp; Approval Timeline</h3>
-          <span class="muted-text small-text">Self-approval blocked • Reject requires reason</span>
+          <div>
+            <h3>Leave Requests &amp; Approval Timeline</h3>
+            <p class="muted-text small-text" style="margin-top:4px;">Self-approval blocked · Rejection requires documented reason</p>
+          </div>
         </div>
         <div class="table-wrap mt-12">
           <table class="data-table">
@@ -470,10 +503,10 @@ export async function render({ container, actionsEl, user, profile }) {
                       const canAct = isManagement && !isSelf && (l.status || "pending") === "pending";
                       return `
                         <tr data-leave-id="${escapeHtml(l.id)}">
-                          ${isManagement ? `<td>${escapeHtml(userMap.get(l.userId) || l.userId)}</td>` : ""}
+                          ${isManagement ? `<td><strong>${escapeHtml(userMap.get(l.userId) || l.userId)}</strong></td>` : ""}
                           <td>${escapeHtml((l.leaveType || "earned").toUpperCase())}${l.halfDay ? " (Half)" : ""}</td>
                           <td>${escapeHtml(`${l.startDate || ""} → ${l.endDate || ""}`)}</td>
-                          <td>${escapeHtml(l.days ?? 0)}</td>
+                          <td><strong>${escapeHtml(l.days ?? 0)}</strong></td>
                           <td>${timelineHtml(l)}</td>
                           <td>${statusBadge(l.status)}</td>
                           <td>
@@ -508,26 +541,34 @@ export async function render({ container, actionsEl, user, profile }) {
 
       <section class="two-col-grid mt-20">
         <div class="glass-card p-24">
-          <h3>Team Leave Calendar (${escapeHtml(calendarMonth)} • ${escapeHtml(region)})</h3>
-          <div class="calendar-weekdays mt-12">
+          <div class="section-header">
+            <h3>Team Leave Calendar</h3>
+            <span class="badge" style="background:#f1f5f9;color:#0f172a;">${escapeHtml(calendarMonth)} · ${escapeHtml(region)}</span>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin-top:14px;text-align:center;font-size:11px;font-weight:700;color:#64748b;">
             <span>Sun</span><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span>
           </div>
-          <div class="calendar-grid">${calCells.join("")}</div>
+          <div style="display:grid;grid-template-columns:repeat(7,1fr);gap:8px;margin-top:8px;">${calCells.join("")}</div>
         </div>
 
         <div class="glass-card p-24">
-          <h3>2027 Holiday List (${escapeHtml(region)})</h3>
-          <ul class="holiday-list mt-12">
+          <div class="section-header">
+            <h3>2027 Holiday Calendar</h3>
+            <span class="muted-text small-text">${escapeHtml(region)} · ${holidays.length} holidays</span>
+          </div>
+          <ul style="list-style:none;padding:0;margin:12px 0 0;display:flex;flex-direction:column;gap:8px;max-height:320px;overflow:auto;">
             ${holidays.map((h) => `
-              <li data-holiday-date="${escapeHtml(h.date)}" data-holiday-name="${escapeHtml(h.name)}">
-                <span>${escapeHtml(h.name)}</span>
-                <strong>${escapeHtml(h.date)}</strong>
+              <li data-holiday-date="${escapeHtml(h.date)}" data-holiday-name="${escapeHtml(h.name)}" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;">
+                <div style="min-width:0;">
+                  <div style="font-size:13px;font-weight:600;color:#0f172a;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(h.name)}</div>
+                  <div style="font-size:11px;color:#64748b;">${escapeHtml(h.date)}</div>
+                </div>
                 ${
                   isAdmin
-                    ? `<span class="action-cell">
+                    ? `<div class="action-cell" style="flex-shrink:0;">
                         <button type="button" class="btn-ghost btn-sm" data-hol-edit>Edit</button>
                         <button type="button" class="btn-ghost btn-sm" data-hol-del>Delete</button>
-                      </span>`
+                      </div>`
                     : ""
                 }
               </li>
@@ -552,10 +593,10 @@ export async function render({ container, actionsEl, user, profile }) {
               <thead><tr><th>Band</th><th>VPI</th><th>Status</th></tr></thead>
               <tbody>
                 ${vpiRows.map((r) => `
-                  <tr class="${r.active ? "row-highlight" : ""}">
+                  <tr style="${r.active ? "background:#f0fdfa;" : ""}">
                     <td>${escapeHtml(r.label)}</td>
                     <td><strong>${escapeHtml(r.factor)}</strong></td>
-                    <td>${r.active ? `<span class="badge badge-approved">Active</span>` : `<span class="muted-text">-</span>`}</td>
+                    <td>${r.active ? statusBadge("approved") : `<span class="muted-text">-</span>`}</td>
                   </tr>
                 `).join("")}
               </tbody>
@@ -585,7 +626,6 @@ export async function render({ container, actionsEl, user, profile }) {
           : ""
       }
 
-      <!-- Slide-over Apply Leave Drawer -->
       <div id="leaveDrawerBackdrop" class="drawer-backdrop hidden"></div>
       <aside id="leaveDrawer" class="drawer-panel hidden" aria-label="Apply Leave">
         <div class="drawer-header">
@@ -629,7 +669,6 @@ export async function render({ container, actionsEl, user, profile }) {
       </aside>
     `;
 
-    // Drawer controls
     const backdrop = document.getElementById("leaveDrawerBackdrop");
     const drawer = document.getElementById("leaveDrawer");
     const form = document.getElementById("leaveDrawerForm");
@@ -655,7 +694,7 @@ export async function render({ container, actionsEl, user, profile }) {
       const endDate = form?.endDate?.value;
       const reg = form?.region?.value || region;
       const halfDay = Boolean(form?.halfDay?.checked);
-      const days = calculateLeaveDays({ startDate, endDate, region: reg, holidayDatesSet, halfDay });
+      const days = calculateLeaveDays({ startDate, endDate, holidayDatesSet, halfDay });
       summaryEl.textContent = `Calculated deductible days (Sat-Sun & ${reg} 2027 holidays excluded): ${days}`;
       return days;
     };
@@ -676,7 +715,7 @@ export async function render({ container, actionsEl, user, profile }) {
       const halfDay = Boolean(form.halfDay.checked);
       const reason = String(data.get("reason") || "").trim();
       const file = form.attachment?.files?.[0];
-      const days = calculateLeaveDays({ startDate, endDate, region: reg, holidayDatesSet, halfDay });
+      const days = calculateLeaveDays({ startDate, endDate, holidayDatesSet, halfDay });
 
       if (days <= 0) {
         errEl.textContent = "Invalid dates or selected dates fall only on Sat/Sun or holidays.";
@@ -767,7 +806,6 @@ export async function render({ container, actionsEl, user, profile }) {
       });
     });
 
-    // Admin holiday CRUD
     document.getElementById("addHolidayForm")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!isAdmin) return;
@@ -833,7 +871,6 @@ export async function render({ container, actionsEl, user, profile }) {
       });
     });
 
-    // Admin policy editor
     document.getElementById("policyEditorForm")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       if (!isAdmin) return;
