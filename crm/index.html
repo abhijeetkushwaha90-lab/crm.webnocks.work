@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Webnocks CRM — Sign In</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <main class="auth-wrapper">
+    <section class="glass-card auth-card">
+      <header class="auth-header">
+        <div class="brand-mark">
+          <svg width="36" height="36" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+            <defs>
+              <linearGradient id="wnLogoGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stop-color="#38bdf8" />
+                <stop offset="100%" stop-color="#2dd4bf" />
+              </linearGradient>
+            </defs>
+            <rect x="2" y="2" width="32" height="32" rx="10" fill="rgba(7,13,26,0.85)" stroke="url(#wnLogoGrad)" stroke-width="2" />
+            <path d="M8.5 11L12.2 25L18 15.5L23.8 25L27.5 11" stroke="url(#wnLogoGrad)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <div>
+            <div class="brand-title">Webnocks CRM</div>
+            <div class="brand-subtitle">Enterprise Agency Workspace</div>
+          </div>
+        </div>
+      </header>
+
+      <div class="auth-tabs" role="tablist">
+        <button type="button" class="tab-btn active" data-tab="signin">Sign In</button>
+        <button type="button" class="tab-btn" data-tab="signup">Sign Up</button>
+      </div>
+
+      <div id="authAlert" class="alert-box hidden" role="alert"></div>
+
+      <!-- Sign In Form -->
+      <form id="signInForm" class="auth-form">
+        <div class="form-group">
+          <label for="signInEmail">Work Email</label>
+          <input id="signInEmail" name="email" type="email" class="input-field" placeholder="name@webnocks.work" required />
+        </div>
+
+        <div class="form-group">
+          <label for="signInPassword">Password</label>
+          <input id="signInPassword" name="password" type="password" class="input-field" placeholder="Enter your password" required />
+        </div>
+
+        <div class="form-row">
+          <button type="button" id="forgotPasswordBtn" class="link-btn">Forgot password?</button>
+          <button type="button" id="resendVerifyBtn" class="link-btn hidden">Resend verification</button>
+        </div>
+
+        <button type="submit" id="signInSubmitBtn" class="btn-primary w-full">Sign In</button>
+      </form>
+
+      <!-- Sign Up Form -->
+      <form id="signUpForm" class="auth-form hidden">
+        <div class="form-group">
+          <label for="signUpName">Full Name</label>
+          <input id="signUpName" name="fullName" type="text" class="input-field" placeholder="Jane Doe" required />
+        </div>
+
+        <div class="form-group">
+          <label for="signUpEmail">Email Address</label>
+          <input id="signUpEmail" name="email" type="email" class="input-field" placeholder="jane@webnocks.work" required />
+        </div>
+
+        <div class="form-group">
+          <label for="signUpPassword">Password</label>
+          <input id="signUpPassword" name="password" type="password" class="input-field" minlength="8" placeholder="Minimum 8 characters" required />
+        </div>
+
+        <div class="form-group">
+          <label for="signUpRoleType">Account Type</label>
+          <select id="signUpRoleType" name="roleType" class="input-field">
+            <option value="employee">Employee (Invite Code Required)</option>
+            <option value="management">Management (Admin Approval Required)</option>
+          </select>
+        </div>
+
+        <div id="inviteCodeGroup" class="form-group">
+          <label for="inviteCodeInput">Employee Invite Code</label>
+          <input id="inviteCodeInput" name="inviteCode" type="text" class="input-field" placeholder="WN-7K4P-92XQ" autocomplete="off" />
+        </div>
+
+        <button type="submit" id="signUpSubmitBtn" class="btn-primary w-full">Create Account</button>
+      </form>
+
+      <div class="auth-divider"><span>OR</span></div>
+
+      <button type="button" id="googleSignInBtn" class="btn-ghost w-full">
+        Continue with Google
+      </button>
+    </section>
+  </main>
+
+  <script type="module" src="./js/auth.js"></script>
+</body>
+</html>
