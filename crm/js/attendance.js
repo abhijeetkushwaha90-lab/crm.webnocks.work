@@ -1,4 +1,4 @@
-// Webnocks Attendance Suite: Final English Edition (Clean Watch, End-of-Day 9h Warning, 1/day Lock, Donut & CSV)
+// Webnocks Attendance Suite: Clean Final Edition (No Break-After-Checkout, Smart Watch, 1/day Lock, Donut & CSV)
 import { db } from "./firebase-config.js";
 import { logActivity } from "./auth.js";
 import {
@@ -72,9 +72,9 @@ function formatDurationHm(totalMinutes) {
   return `${h}h ${String(m).padStart(2, "0")}m`;
 }
 
-function formatLiveElapsed(startDate, nowMs = Date.now()) {
-  if (!startDate) return "00:00:00";
-  const sec = Math.max(0, Math.floor((nowMs - startDate.getTime()) / 1000));
+function formatElapsedHms(startMs, endMs = Date.now()) {
+  if (!startMs) return "00:00:00";
+  const sec = Math.max(0, Math.floor((endMs - startMs) / 1000));
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
   const s = sec % 60;
@@ -124,8 +124,7 @@ function getRecordMetrics(record, breaks, nowMs = Date.now()) {
   const overtimeMinutes = Math.max(0, netMinutes - SHIFT_TARGET_MINUTES);
   const shortfallMinutes = Math.max(0, SHIFT_TARGET_MINUTES - netMinutes);
   const isCompleted = Boolean(record.checkOutAt);
-  const isPastDay = Boolean(record.dateKey && record.dateKey < getTodayKey());
-  const isUnder9h = (isCompleted || isPastDay) && netMinutes < SHIFT_TARGET_MINUTES;
+  const isUnder9h = isCompleted && netMinutes < SHIFT_TARGET_MINUTES;
 
   return {
     grossMinutes: Math.round(grossMinutes),
@@ -325,7 +324,14 @@ export async function render({ container, actionsEl, user, profile }) {
       .filter((b) => showAllMonths || (b.dateKey || "").startsWith(selectedMonth))
       .sort((a, b) => (toDateSafe(b.startAt)?.getTime() || 0) - (toDateSafe(a.startAt)?.getTime() || 0));
 
-    const activeBreak = allBreaks.find((b) => b.userId === user.uid && b.status === "active") || null;
+    const todayRecord = allRecords.find((r) => r.userId === user.uid && r.dateKey === getTodayKey());
+    const hasCheckedIn = Boolean(todayRecord?.checkInAt);
+    const hasCheckedOut = Boolean(todayRecord?.checkOutAt);
+    const isShiftRunning = hasCheckedIn && !hasCheckedOut;
+
+    const activeBreak = isShiftRunning
+      ? allBreaks.find((b) => b.userId === user.uid && b.dateKey === getTodayKey() && b.status === "active") || null
+      : null;
 
     const bioMinutes = breaks
       .filter((b) => b.breakType === "bio_break")
@@ -341,12 +347,6 @@ export async function render({ container, actionsEl, user, profile }) {
     const lateCount = records.filter((r) => r.isLate).length;
     const quotaPct = Math.min(100, Math.round((timing.breakMinutes / DAILY_BREAK_QUOTA_MINUTES) * 100));
 
-    const todayRecord = allRecords.find((r) => r.userId === user.uid && r.dateKey === getTodayKey());
-    const hasCheckedIn = Boolean(todayRecord?.checkInAt);
-    const hasCheckedOut = Boolean(todayRecord?.checkOutAt);
-    const isShiftRunning = hasCheckedIn && !hasCheckedOut;
-    const checkInDate = isShiftRunning ? toDateSafe(todayRecord.checkInAt) : null;
-
     const todayMetrics = todayRecord ? getRecordMetrics(todayRecord, allBreaks) : null;
     const todayRemaining9h = todayMetrics ? Math.max(0, SHIFT_TARGET_MINUTES - todayMetrics.netMinutes) : SHIFT_TARGET_MINUTES;
     const todayPct9h = todayMetrics ? Math.min(100, Math.round((todayMetrics.netMinutes / SHIFT_TARGET_MINUTES) * 100)) : 0;
@@ -354,9 +354,9 @@ export async function render({ container, actionsEl, user, profile }) {
     const shiftPillText = activeBreak
       ? `Break: ${BREAK_LABELS[activeBreak.breakType] || "Active"}`
       : isShiftRunning
-        ? `Live 9h Shift (${todayRecord.workMode || "Office"})`
+        ? `Live 9h (${todayRecord.workMode || "Office"})`
         : hasCheckedOut
-          ? "Day Locked"
+          ? "Shift Done"
           : "Not Punched";
 
     const shiftDotColor = activeBreak
@@ -364,14 +364,26 @@ export async function render({ container, actionsEl, user, profile }) {
       : isShiftRunning
         ? "#16a34a"
         : hasCheckedOut
-          ? "#dc2626"
+          ? "#0f766e"
           : "#94a3b8";
+
+    const checkInMs = toDateSafe(todayRecord?.checkInAt)?.getTime() || 0;
+    const checkOutMs = toDateSafe(todayRecord?.checkOutAt)?.getTime() || 0;
+    const activeBreakStartMs = toDateSafe(activeBreak?.startAt)?.getTime() || 0;
+
+    const initialClockText = activeBreak
+      ? formatElapsedHms(activeBreakStartMs, Date.now())
+      : isShiftRunning
+        ? formatElapsedHms(checkInMs, Date.now())
+        : hasCheckedOut
+          ? formatElapsedHms(checkInMs, checkOutMs)
+          : "00:00:00";
 
     actionsEl.innerHTML = `
       <div id="liveShiftPill" style="display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:#f1f5f9;border:1px solid #cbd5e1;font-size:12px;font-weight:600;color:#0f172a;white-space:nowrap;flex-shrink:0;">
         <span style="width:8px;height:8px;border-radius:50%;background:${shiftDotColor};display:inline-block;"></span>
         <span>${escapeHtml(shiftPillText)}</span>
-        <span id="liveShiftClock" style="font-family:monospace;font-variant-numeric:tabular-nums;color:#0f172a;background:#ffffff;padding:2px 7px;border-radius:999px;border:1px solid #e2e8f0;">${checkInDate ? formatLiveElapsed(checkInDate) : "00:00:00"}</span>
+        <span id="liveShiftClock" style="font-family:monospace;font-variant-numeric:tabular-nums;color:#0f172a;background:#ffffff;padding:2px 7px;border-radius:999px;border:1px solid #e2e8f0;">${escapeHtml(initialClockText)}</span>
       </div>
       <select id="attWorkModeSelect" class="input-field input-sm" style="width:auto;flex-shrink:0;" ${hasCheckedIn ? "disabled" : ""}>
         <option value="Office" ${workMode === "Office" ? "selected" : ""}>Office</option>
@@ -388,7 +400,7 @@ export async function render({ container, actionsEl, user, profile }) {
               <span class="badge status-active" style="padding:8px 12px;white-space:nowrap;flex-shrink:0;">Checked In</span>
               <button type="button" id="attCheckOutBtn" class="btn-primary" style="background:#dc2626;border-color:#dc2626;white-space:nowrap;flex-shrink:0;">Check Out</button>
             `
-            : `<span class="badge" style="padding:8px 12px;background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;white-space:nowrap;flex-shrink:0;">Day Locked</span>`
+            : `<span class="badge status-active" style="padding:8px 12px;white-space:nowrap;flex-shrink:0;">Day Locked</span>`
       }
     `;
 
@@ -402,12 +414,15 @@ export async function render({ container, actionsEl, user, profile }) {
     const monthlySummary = buildMonthlySummaryRows(records, allBreaks, nameMap);
     const periodLabel = showAllMonths ? "All Months" : selectedMonth;
 
-    // Show red 9-hour warning only after shift completion (Check Out) or for past days
-    const pastRecordsUnder9h = records.filter((r) => r.dateKey !== getTodayKey() && getRecordMetrics(r, allBreaks).isUnder9h).length;
-    const showRedWarning = Boolean(todayMetrics?.isCompleted && todayMetrics?.isUnder9h) || pastRecordsUnder9h > 0;
+    // Show red 9-hour warning only after shift completion (Check Out)
+    const completedUnder9h = records.filter((r) => getRecordMetrics(r, allBreaks).isUnder9h).length;
+    const showRedWarning = Boolean(todayMetrics?.isCompleted && todayMetrics?.isUnder9h) || (!todayRecord && completedUnder9h > 0);
     const warningMessage = todayMetrics?.isCompleted && todayMetrics?.isUnder9h
       ? `Completed shift net time is ${formatDurationHm(todayMetrics.netMinutes)}, which is ${formatDurationHm(todayMetrics.shortfallMinutes)} short of the 9h 00m requirement.`
-      : `${pastRecordsUnder9h} completed/past shift(s) in ${periodLabel} are under the 9h 00m requirement.`;
+      : `${completedUnder9h} completed shift(s) in ${periodLabel} ended under the 9h 00m requirement.`;
+
+    const canStartBreak = isShiftRunning && !activeBreak;
+    const canEndBreak = isShiftRunning && Boolean(activeBreak);
 
     container.innerHTML = `
       ${
@@ -433,7 +448,7 @@ export async function render({ container, actionsEl, user, profile }) {
         <article class="glass-card stat-card">
           <div class="stat-label">Overtime & Under-9h Alerts</div>
           <div class="stat-value ${timing.under9hCount > 0 ? "text-warning" : ""}">${escapeHtml(formatDurationHm(timing.overtimeMinutes))}</div>
-          <div class="stat-meta">${timing.under9hCount} under-9h shifts · ${lateCount} late marks</div>
+          <div class="stat-meta">${timing.under9hCount} under-9h completed · ${lateCount} late marks</div>
         </article>
         <article class="glass-card stat-card">
           <div class="stat-label">Break Quota (1h Target)</div>
@@ -488,23 +503,23 @@ export async function render({ container, actionsEl, user, profile }) {
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
           <div>
             <h3>Webnocks Attendance & Break Donut</h3>
-            <p class="muted-text" style="margin-top:4px;">Live 9h shift timing, Bio / Meeting / Tea break distribution (${escapeHtml(periodLabel)})</p>
+            <p class="muted-text" style="margin-top:4px;">${isShiftRunning ? "Shift active · breaks enabled" : "Breaks are available only during an active shift"} (${escapeHtml(periodLabel)})</p>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-            <select id="breakTypeSelect" class="input-field input-sm" ${activeBreak ? "disabled" : ""}>
+            <select id="breakTypeSelect" class="input-field input-sm" ${canStartBreak ? "" : "disabled"}>
               <option value="bio_break">Bio Break</option>
               <option value="meeting_break">Meeting Break</option>
               <option value="tea_break">Tea Break</option>
             </select>
-            <button type="button" id="startBreakBtn" class="btn-primary" ${activeBreak ? "disabled" : ""}>Start Break</button>
-            <button type="button" id="endBreakBtn" class="btn-ghost" ${activeBreak ? "" : "disabled"}>End Break</button>
+            <button type="button" id="startBreakBtn" class="btn-primary" ${canStartBreak ? "" : "disabled"}>Start Break</button>
+            <button type="button" id="endBreakBtn" class="btn-ghost" ${canEndBreak ? "" : "disabled"}>End Break</button>
           </div>
         </div>
 
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
-          <button type="button" class="btn-ghost btn-sm" data-quick-break="bio_break" ${activeBreak ? "disabled" : ""}>+ Bio Break</button>
-          <button type="button" class="btn-ghost btn-sm" data-quick-break="meeting_break" ${activeBreak ? "disabled" : ""}>+ Meeting Break</button>
-          <button type="button" class="btn-ghost btn-sm" data-quick-break="tea_break" ${activeBreak ? "disabled" : ""}>+ Tea Break</button>
+          <button type="button" class="btn-ghost btn-sm" data-quick-break="bio_break" ${canStartBreak ? "" : "disabled"}>+ Bio Break</button>
+          <button type="button" class="btn-ghost btn-sm" data-quick-break="meeting_break" ${canStartBreak ? "" : "disabled"}>+ Meeting Break</button>
+          <button type="button" class="btn-ghost btn-sm" data-quick-break="tea_break" ${canStartBreak ? "" : "disabled"}>+ Tea Break</button>
         </div>
 
         <div class="mt-12">
@@ -589,7 +604,7 @@ export async function render({ container, actionsEl, user, profile }) {
                             <td>${escapeHtml(formatTimeSafe(b.startAt))}</td>
                             <td>${escapeHtml(formatTimeSafe(b.endAt))}</td>
                             <td>${Number(b.durationMinutes || 0)} min</td>
-                            <td>${b.status === "active" ? `<span class="badge status-pending">Active</span>` : `<span class="badge status-active">Completed</span>`}</td>
+                            <td>${b.status === "active" && isShiftRunning ? `<span class="badge status-pending">Active</span>` : `<span class="badge status-active">Completed</span>`}</td>
                           </tr>
                         `
                       )
@@ -700,9 +715,17 @@ export async function render({ container, actionsEl, user, profile }) {
     const updateLiveClock = () => {
       const clockEl = document.getElementById("liveShiftClock");
       if (clockEl) {
-        clockEl.textContent = checkInDate ? formatLiveElapsed(checkInDate, Date.now()) : "00:00:00";
+        if (activeBreak) {
+          clockEl.textContent = formatElapsedHms(activeBreakStartMs, Date.now());
+        } else if (isShiftRunning) {
+          clockEl.textContent = formatElapsedHms(checkInMs, Date.now());
+        } else if (hasCheckedOut) {
+          clockEl.textContent = formatElapsedHms(checkInMs, checkOutMs);
+        } else {
+          clockEl.textContent = "00:00:00";
+        }
       }
-      if (todayRecord) {
+      if (todayRecord && isShiftRunning) {
         const m = getRecordMetrics(todayRecord, allBreaks, Date.now());
         const netEl = document.getElementById("liveNetHours");
         const metaEl = document.getElementById("live9hMeta");
@@ -715,7 +738,9 @@ export async function render({ container, actionsEl, user, profile }) {
     };
 
     updateLiveClock();
-    liveTimerId = setInterval(updateLiveClock, 1000);
+    if (isShiftRunning) {
+      liveTimerId = setInterval(updateLiveClock, 1000);
+    }
 
     document.getElementById("attWorkModeSelect")?.addEventListener("change", (e) => {
       workMode = e.target.value === "WFH" ? "WFH" : "Office";
@@ -789,7 +814,7 @@ export async function render({ container, actionsEl, user, profile }) {
     });
 
     const startBreakByType = async (breakType) => {
-      if (activeBreak) return;
+      if (!canStartBreak) return;
       const todayKey = getTodayKey();
       const ref = await addDoc(collection(db, "attendanceBreaks"), {
         userId: user.uid,
@@ -817,7 +842,7 @@ export async function render({ container, actionsEl, user, profile }) {
     });
 
     document.getElementById("endBreakBtn")?.addEventListener("click", async () => {
-      if (!activeBreak) return;
+      if (!canEndBreak || !activeBreak) return;
       const startMs = toDateSafe(activeBreak.startAt)?.getTime() || Date.now();
       const durationMinutes = Math.max(1, Math.round((Date.now() - startMs) / 60000));
       await updateDoc(doc(db, "attendanceBreaks", activeBreak.id), {
@@ -871,8 +896,24 @@ export async function render({ container, actionsEl, user, profile }) {
         alert("Today's check-out is already locked.");
         return;
       }
+
+      const openBreaks = allBreaks.filter(
+        (b) => b.userId === user.uid && b.dateKey === todayKey && b.status === "active"
+      );
+      const now = new Date();
+      for (const b of openBreaks) {
+        const startMs = toDateSafe(b.startAt)?.getTime() || now.getTime();
+        const durationMinutes = Math.max(1, Math.round((now.getTime() - startMs) / 60000));
+        await updateDoc(doc(db, "attendanceBreaks", b.id), {
+          status: "completed",
+          endAt: now,
+          durationMinutes,
+          updatedAt: serverTimestamp()
+        });
+      }
+
       await updateDoc(doc(db, "attendance", existing.id), {
-        checkOutAt: new Date(),
+        checkOutAt: now,
         updatedAt: serverTimestamp()
       });
       await logActivity(user.uid, "attendance.checkout", "attendance", existing.id, { dateKey: todayKey });
