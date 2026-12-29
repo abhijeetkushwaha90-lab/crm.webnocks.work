@@ -1,4 +1,4 @@
-// MNC Attendance Suite: Donut Graph, Live Shift Timing, Break Markers, Corrections & Logs
+// Webnocks Attendance Suite: Donut Graph, Last Attendance Summary, Break Markers, CSV Report & Logs
 import { db } from "./firebase-config.js";
 import { logActivity } from "./auth.js";
 import {
@@ -14,7 +14,7 @@ import {
 
 const LATE_CUTOFF_HOUR = 10;
 const LATE_CUTOFF_MINUTE = 15;
-const SHIFT_TARGET_MINUTES = 8 * 60; // 8 hours MNC target
+const SHIFT_TARGET_MINUTES = 8 * 60;
 const DAILY_BREAK_QUOTA_MINUTES = 45;
 
 const BREAK_LABELS = {
@@ -35,6 +35,12 @@ function escapeHtml(value) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function escapeCsvCell(value) {
+  const str = String(value ?? "");
+  const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  return `"${safe.replace(/"/g, '""')}"`;
 }
 
 function getTodayKey() {
@@ -66,30 +72,70 @@ function formatDurationHm(totalMinutes) {
   return `${h}h ${String(m).padStart(2, "0")}m`;
 }
 
-function calculateWorkedMinutes(records, breaks, nowMs = Date.now()) {
-  let grossMinutes = 0;
-  for (const r of records) {
-    const start = toDateSafe(r.checkInAt);
-    if (!start) continue;
-    const end = toDateSafe(r.checkOutAt) || new Date(nowMs);
-    const diff = Math.max(0, (end.getTime() - start.getTime()) / 60000);
-    grossMinutes += Math.min(diff, 14 * 60);
-  }
+function getBreakBreakdownForUserDate(breaks, userId, dateKey, nowMs = Date.now()) {
+  let bio = 0;
+  let meeting = 0;
+  let tea = 0;
 
-  let breakMinutes = 0;
   for (const b of breaks) {
+    if (b.userId !== userId || b.dateKey !== dateKey) continue;
+    let mins = 0;
     if (b.status === "active") {
       const start = toDateSafe(b.startAt);
-      if (start) {
-        breakMinutes += Math.max(0, (nowMs - start.getTime()) / 60000);
-      }
+      if (start) mins = Math.max(0, (nowMs - start.getTime()) / 60000);
     } else {
-      breakMinutes += Number(b.durationMinutes || 0);
+      mins = Number(b.durationMinutes || 0);
     }
+
+    if (b.breakType === "bio_break") bio += mins;
+    else if (b.breakType === "meeting_break") meeting += mins;
+    else if (b.breakType === "tea_break") tea += mins;
   }
 
-  const netMinutes = Math.max(0, grossMinutes - breakMinutes);
+  return {
+    bio: Math.round(bio),
+    meeting: Math.round(meeting),
+    tea: Math.round(tea),
+    total: Math.round(bio + meeting + tea)
+  };
+}
+
+function getRecordMetrics(record, breaks, nowMs = Date.now()) {
+  const start = toDateSafe(record.checkInAt);
+  const end = toDateSafe(record.checkOutAt) || (record.dateKey === getTodayKey() ? new Date(nowMs) : null);
+
+  let grossMinutes = 0;
+  if (start && end) {
+    const diff = Math.max(0, (end.getTime() - start.getTime()) / 60000);
+    grossMinutes = Math.min(diff, 14 * 60);
+  }
+
+  const breakdown = getBreakBreakdownForUserDate(breaks, record.userId, record.dateKey, nowMs);
+  const netMinutes = Math.max(0, grossMinutes - breakdown.total);
   const overtimeMinutes = Math.max(0, netMinutes - SHIFT_TARGET_MINUTES);
+
+  return {
+    grossMinutes: Math.round(grossMinutes),
+    netMinutes: Math.round(netMinutes),
+    overtimeMinutes: Math.round(overtimeMinutes),
+    breakdown
+  };
+}
+
+function calculateWorkedMinutes(records, breaks, nowMs = Date.now()) {
+  let grossMinutes = 0;
+  let breakMinutes = 0;
+  let netMinutes = 0;
+  let overtimeMinutes = 0;
+
+  for (const r of records) {
+    const m = getRecordMetrics(r, breaks, nowMs);
+    grossMinutes += m.grossMinutes;
+    breakMinutes += m.breakdown.total;
+    netMinutes += m.netMinutes;
+    overtimeMinutes += m.overtimeMinutes;
+  }
+
   return { grossMinutes, breakMinutes, netMinutes, overtimeMinutes };
 }
 
@@ -114,7 +160,7 @@ function buildDonutChartHtml({ netMinutes, bioMinutes, meetingMinutes, teaMinute
           <text x="78" y="74" text-anchor="middle" font-size="18" font-weight="700" fill="#0f172a">0h 00m</text>
           <text x="78" y="96" text-anchor="middle" font-size="11" fill="#64748b">${escapeHtml(selectedMonth)}</text>
         </svg>
-        <div class="muted-text">Check in or log a break to populate the MNC donut breakdown.</div>
+        <div class="muted-text">Check in or log a break to populate the Webnocks donut breakdown.</div>
       </div>
     `;
   }
@@ -180,6 +226,7 @@ export async function render({ container, actionsEl, user, profile }) {
 
   actionsEl.innerHTML = `
     <input id="attMonthFilter" type="month" class="input-field input-sm" value="${escapeHtml(selectedMonth)}" />
+    <button type="button" id="attExportCsvBtn" class="btn-ghost">Export Report</button>
     <button type="button" id="attCheckInBtn" class="btn-primary">Check In</button>
     <button type="button" id="attCheckOutBtn" class="btn-ghost">Check Out</button>
   `;
@@ -190,7 +237,7 @@ export async function render({ container, actionsEl, user, profile }) {
       liveTimerId = null;
     }
 
-    container.innerHTML = `<section class="glass-card p-24"><p class="muted-text">Loading MNC attendance suite...</p></section>`;
+    container.innerHTML = `<section class="glass-card p-24"><p class="muted-text">Loading Webnocks attendance suite...</p></section>`;
 
     const recordsQuery = isStaff
       ? collection(db, "attendance")
@@ -214,22 +261,23 @@ export async function render({ container, actionsEl, user, profile }) {
     const nameMap = new Map(
       usersSnap.docs.map((d) => [d.id, d.data().fullName || d.data().email || d.id])
     );
+    nameMap.set(user.uid, profile.fullName || user.email || nameMap.get(user.uid) || user.uid);
 
-    const records = recSnap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
+    const allRecords = recSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const records = allRecords
       .filter((r) => (r.dateKey || "").startsWith(selectedMonth))
-      .sort((a, b) => (b.dateKey || "").localeCompare(a.dateKey || ""));
+      .sort((a, b) => (b.dateKey || "").localeCompare(a.dateKey || "") || (toDateSafe(b.checkInAt)?.getTime() || 0) - (toDateSafe(a.checkInAt)?.getTime() || 0));
 
     const corrections = corrSnap.docs
       .map((d) => ({ id: d.id, ...d.data() }))
       .sort((a, b) => (b.dateKey || "").localeCompare(a.dateKey || ""));
 
-    const breaks = breakSnap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
+    const allBreaks = breakSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const breaks = allBreaks
       .filter((b) => (b.dateKey || "").startsWith(selectedMonth))
       .sort((a, b) => (toDateSafe(b.startAt)?.getTime() || 0) - (toDateSafe(a.startAt)?.getTime() || 0));
 
-    const activeBreak = breaks.find((b) => b.userId === user.uid && b.status === "active") || null;
+    const activeBreak = allBreaks.find((b) => b.userId === user.uid && b.status === "active") || null;
 
     const bioMinutes = breaks
       .filter((b) => b.breakType === "bio_break")
@@ -241,11 +289,19 @@ export async function render({ container, actionsEl, user, profile }) {
       .filter((b) => b.breakType === "tea_break")
       .reduce((s, b) => s + Number(b.durationMinutes || 0), 0);
 
-    const timing = calculateWorkedMinutes(records, breaks);
+    const timing = calculateWorkedMinutes(records, allBreaks);
     const lateCount = records.filter((r) => r.isLate).length;
     const quotaPct = Math.min(100, Math.round((timing.breakMinutes / DAILY_BREAK_QUOTA_MINUTES) * 100));
 
-    const todayRecord = records.find((r) => r.userId === user.uid && r.dateKey === getTodayKey());
+    const lastCandidatePool = records.length > 0 ? records : allRecords;
+    const lastRecord = [...lastCandidatePool].sort(
+      (a, b) => (b.dateKey || "").localeCompare(a.dateKey || "") || (toDateSafe(b.checkInAt)?.getTime() || 0) - (toDateSafe(a.checkInAt)?.getTime() || 0)
+    )[0] || null;
+
+    const lastMetrics = lastRecord ? getRecordMetrics(lastRecord, allBreaks) : null;
+    const lastMemberName = lastRecord ? (nameMap.get(lastRecord.userId) || lastRecord.userId) : "-";
+
+    const todayRecord = allRecords.find((r) => r.userId === user.uid && r.dateKey === getTodayKey());
     const shiftStateLabel = activeBreak
       ? `On ${BREAK_LABELS[activeBreak.breakType] || "Break"}`
       : todayRecord && !todayRecord.checkOutAt
@@ -276,7 +332,45 @@ export async function render({ container, actionsEl, user, profile }) {
       <section class="glass-card p-24 mt-20">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
           <div>
-            <h3>MNC Attendance & Break Donut</h3>
+            <h3>Last Attendance & Shift Breakdown</h3>
+            <p class="muted-text" style="margin-top:4px;">Punch in/out time, worked duration, and Bio / Meeting / Tea break split from the latest log</p>
+          </div>
+          ${lastRecord ? `<span class="badge ${lastRecord.isLate ? "status-pending" : "status-active"}">${lastRecord.isLate ? "Late Punch" : "On Time"}</span>` : ""}
+        </div>
+        ${
+          lastRecord && lastMetrics
+            ? `
+              <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-top:16px;">
+                <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
+                  <div class="muted-text" style="font-size:12px;">Member & Date</div>
+                  <div style="font-weight:700;margin-top:4px;">${escapeHtml(lastMemberName)}</div>
+                  <div class="muted-text" style="font-size:12px;">${escapeHtml(lastRecord.dateKey || "-")}</div>
+                </div>
+                <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
+                  <div class="muted-text" style="font-size:12px;">Punch In / Out</div>
+                  <div style="font-weight:700;margin-top:4px;">${escapeHtml(formatTimeSafe(lastRecord.checkInAt))} → ${escapeHtml(formatTimeSafe(lastRecord.checkOutAt))}</div>
+                  <div class="muted-text" style="font-size:12px;">Gross: ${escapeHtml(formatDurationHm(lastMetrics.grossMinutes))}</div>
+                </div>
+                <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
+                  <div class="muted-text" style="font-size:12px;">Net Worked</div>
+                  <div style="font-weight:700;margin-top:4px;color:#0f766e;">${escapeHtml(formatDurationHm(lastMetrics.netMinutes))}</div>
+                  <div class="muted-text" style="font-size:12px;">OT: ${escapeHtml(formatDurationHm(lastMetrics.overtimeMinutes))}</div>
+                </div>
+                <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
+                  <div class="muted-text" style="font-size:12px;">Breaks Taken</div>
+                  <div style="font-weight:700;margin-top:4px;">${lastMetrics.breakdown.total} min total</div>
+                  <div class="muted-text" style="font-size:12px;">Bio ${lastMetrics.breakdown.bio}m · Meet ${lastMetrics.breakdown.meeting}m · Tea ${lastMetrics.breakdown.tea}m</div>
+                </div>
+              </div>
+            `
+            : `<div class="muted-text mt-12">No previous attendance record available yet.</div>`
+        }
+      </section>
+
+      <section class="glass-card p-24 mt-20">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
+          <div>
+            <h3>Webnocks Attendance & Break Donut</h3>
             <p class="muted-text" style="margin-top:4px;">Live shift timing, Bio / Meeting / Tea break distribution</p>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
@@ -354,28 +448,33 @@ export async function render({ container, actionsEl, user, profile }) {
             <thead>
               <tr>
                 <th>Date</th>
-                ${isStaff ? "<th>Member</th>" : ""}
+                <th>Member</th>
                 <th>Check In</th>
                 <th>Check Out</th>
+                <th>Worked</th>
+                <th>Breaks</th>
                 <th>Status</th>
               </tr>
             </thead>
             <tbody>
               ${
                 records.length === 0
-                  ? `<tr><td colspan="${isStaff ? 5 : 4}" class="muted-text">No records for this month.</td></tr>`
+                  ? `<tr><td colspan="7" class="muted-text">No records for this month.</td></tr>`
                   : records
-                      .map(
-                        (r) => `
+                      .map((r) => {
+                        const m = getRecordMetrics(r, allBreaks);
+                        return `
                           <tr>
                             <td>${escapeHtml(r.dateKey || "-")}</td>
-                            ${isStaff ? `<td>${escapeHtml(nameMap.get(r.userId) || r.userId)}</td>` : ""}
+                            <td>${escapeHtml(nameMap.get(r.userId) || r.userId)}</td>
                             <td>${escapeHtml(formatTimeSafe(r.checkInAt))}</td>
                             <td>${escapeHtml(formatTimeSafe(r.checkOutAt))}</td>
+                            <td>${escapeHtml(formatDurationHm(m.netMinutes))}</td>
+                            <td>${m.breakdown.total}m <span class="muted-text">(B:${m.breakdown.bio} M:${m.breakdown.meeting} T:${m.breakdown.tea})</span></td>
                             <td>${r.isLate ? `<span class="badge status-pending">Late</span>` : `<span class="badge status-active">On Time</span>`}</td>
                           </tr>
-                        `
-                      )
+                        `;
+                      })
                       .join("")
               }
             </tbody>
@@ -432,13 +531,65 @@ export async function render({ container, actionsEl, user, profile }) {
       </section>
     `;
 
-    // Live timer update every 60s when shift is active
     liveTimerId = setInterval(() => {
       const el = document.getElementById("liveNetHours");
       if (!el) return;
-      const updated = calculateWorkedMinutes(records, breaks, Date.now());
+      const updated = calculateWorkedMinutes(records, allBreaks, Date.now());
       el.textContent = formatDurationHm(updated.netMinutes);
     }, 60000);
+
+    document.getElementById("attExportCsvBtn")?.addEventListener("click", async () => {
+      const headers = [
+        "Member Name",
+        "Date",
+        "Check In",
+        "Check Out",
+        "Gross Hours",
+        "Bio Break (min)",
+        "Meeting Break (min)",
+        "Tea Break (min)",
+        "Total Break (min)",
+        "Net Worked Hours",
+        "Overtime Hours",
+        "Status"
+      ];
+
+      const rows = records.map((r) => {
+        const m = getRecordMetrics(r, allBreaks);
+        return [
+          nameMap.get(r.userId) || r.userId,
+          r.dateKey || "-",
+          formatTimeSafe(r.checkInAt),
+          formatTimeSafe(r.checkOutAt),
+          formatDurationHm(m.grossMinutes),
+          m.breakdown.bio,
+          m.breakdown.meeting,
+          m.breakdown.tea,
+          m.breakdown.total,
+          formatDurationHm(m.netMinutes),
+          formatDurationHm(m.overtimeMinutes),
+          r.isLate ? "Late" : "On Time"
+        ];
+      });
+
+      const csvContent = [headers, ...rows]
+        .map((row) => row.map(escapeCsvCell).join(","))
+        .join("\n");
+
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `webnocks-attendance-report-${selectedMonth}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+
+      await logActivity(user.uid, "attendance.report_export", "attendance", selectedMonth, {
+        rowsCount: rows.length
+      });
+    });
 
     const startBreakByType = async (breakType) => {
       if (activeBreak) return;
@@ -492,8 +643,8 @@ export async function render({ container, actionsEl, user, profile }) {
 
     document.getElementById("attCheckInBtn")?.addEventListener("click", async () => {
       const todayKey = getTodayKey();
-      const existing = recSnap.docs.find(
-        (d) => d.data().userId === user.uid && d.data().dateKey === todayKey
+      const existing = allRecords.find(
+        (d) => d.userId === user.uid && d.dateKey === todayKey
       );
       if (existing) {
         alert("You have already checked in today.");
@@ -515,8 +666,8 @@ export async function render({ container, actionsEl, user, profile }) {
 
     document.getElementById("attCheckOutBtn")?.addEventListener("click", async () => {
       const todayKey = getTodayKey();
-      const existing = recSnap.docs.find(
-        (d) => d.data().userId === user.uid && d.data().dateKey === todayKey
+      const existing = allRecords.find(
+        (d) => d.userId === user.uid && d.dateKey === todayKey
       );
       if (!existing) {
         alert("Please check in first.");
