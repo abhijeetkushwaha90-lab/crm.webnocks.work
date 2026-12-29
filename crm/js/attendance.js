@@ -1,4 +1,4 @@
-// Attendance tracking, break markers (Bio/Meeting/Tea), graph, corrections, and logs
+// MNC Attendance Suite: Donut Graph, Live Shift Timing, Break Markers, Corrections & Logs
 import { db } from "./firebase-config.js";
 import { logActivity } from "./auth.js";
 import {
@@ -14,11 +14,19 @@ import {
 
 const LATE_CUTOFF_HOUR = 10;
 const LATE_CUTOFF_MINUTE = 15;
+const SHIFT_TARGET_MINUTES = 8 * 60; // 8 hours MNC target
+const DAILY_BREAK_QUOTA_MINUTES = 45;
 
 const BREAK_LABELS = {
   bio_break: "Bio Break",
   meeting_break: "Meeting Break",
   tea_break: "Tea Break"
+};
+
+const BREAK_COLORS = {
+  bio_break: "#2563eb",
+  meeting_break: "#7c3aed",
+  tea_break: "#d97706"
 };
 
 function escapeHtml(value) {
@@ -39,84 +47,127 @@ function isLateCheckIn(dateObj) {
   return hrs > LATE_CUTOFF_HOUR || (hrs === LATE_CUTOFF_HOUR && mins > LATE_CUTOFF_MINUTE);
 }
 
-function formatTimeSafe(value) {
-  if (!value) return "-";
-  const dt = typeof value.toDate === "function" ? value.toDate() : new Date(value);
-  return Number.isNaN(dt.getTime())
-    ? "-"
-    : dt.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
-}
-
-function toMillisSafe(value) {
+function toDateSafe(value) {
   if (!value) return null;
   const dt = typeof value.toDate === "function" ? value.toDate() : new Date(value);
-  const ms = dt.getTime();
-  return Number.isNaN(ms) ? null : ms;
+  return Number.isNaN(dt.getTime()) ? null : dt;
 }
 
-function buildAttendanceBreakChartHtml(records, breaks, selectedMonth) {
-  const map = new Map();
+function formatTimeSafe(value) {
+  const dt = toDateSafe(value);
+  if (!dt) return "-";
+  return dt.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+}
 
+function formatDurationHm(totalMinutes) {
+  const mins = Math.max(0, Math.round(Number(totalMinutes || 0)));
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return `${h}h ${String(m).padStart(2, "0")}m`;
+}
+
+function calculateWorkedMinutes(records, breaks, nowMs = Date.now()) {
+  let grossMinutes = 0;
   for (const r of records) {
-    const key = r.dateKey || "Unknown";
-    if (!map.has(key)) map.set(key, { checkIns: 0, bio: 0, meeting: 0, tea: 0 });
-    map.get(key).checkIns += 1;
+    const start = toDateSafe(r.checkInAt);
+    if (!start) continue;
+    const end = toDateSafe(r.checkOutAt) || new Date(nowMs);
+    const diff = Math.max(0, (end.getTime() - start.getTime()) / 60000);
+    grossMinutes += Math.min(diff, 14 * 60);
   }
 
+  let breakMinutes = 0;
   for (const b of breaks) {
-    const key = b.dateKey || "Unknown";
-    if (!map.has(key)) map.set(key, { checkIns: 0, bio: 0, meeting: 0, tea: 0 });
-    const mins = Number(b.durationMinutes || 0);
-    if (b.breakType === "bio_break") map.get(key).bio += mins;
-    else if (b.breakType === "meeting_break") map.get(key).meeting += mins;
-    else if (b.breakType === "tea_break") map.get(key).tea += mins;
+    if (b.status === "active") {
+      const start = toDateSafe(b.startAt);
+      if (start) {
+        breakMinutes += Math.max(0, (nowMs - start.getTime()) / 60000);
+      }
+    } else {
+      breakMinutes += Number(b.durationMinutes || 0);
+    }
   }
 
-  const days = Array.from(map.entries())
-    .sort((a, b) => a[0].localeCompare(b[0]))
-    .slice(-7);
+  const netMinutes = Math.max(0, grossMinutes - breakMinutes);
+  const overtimeMinutes = Math.max(0, netMinutes - SHIFT_TARGET_MINUTES);
+  return { grossMinutes, breakMinutes, netMinutes, overtimeMinutes };
+}
 
-  if (days.length === 0) {
-    return `<div class="muted-text mt-12">No attendance or break data for ${escapeHtml(selectedMonth)} yet. Check in or start a break to see the graph.</div>`;
+function buildDonutChartHtml({ netMinutes, bioMinutes, meetingMinutes, teaMinutes, selectedMonth }) {
+  const radius = 58;
+  const circumference = 2 * Math.PI * radius;
+
+  const segments = [
+    { label: "Net Work", minutes: netMinutes, color: "#0f766e" },
+    { label: "Bio Break", minutes: bioMinutes, color: BREAK_COLORS.bio_break },
+    { label: "Meeting Break", minutes: meetingMinutes, color: BREAK_COLORS.meeting_break },
+    { label: "Tea Break", minutes: teaMinutes, color: BREAK_COLORS.tea_break }
+  ];
+
+  const total = segments.reduce((sum, s) => sum + s.minutes, 0);
+
+  if (total <= 0) {
+    return `
+      <div style="display:flex;align-items:center;gap:24px;flex-wrap:wrap;padding:12px 0;">
+        <svg width="156" height="156" viewBox="0 0 156 156">
+          <circle cx="78" cy="78" r="${radius}" fill="none" stroke="#e2e8f0" stroke-width="18" />
+          <text x="78" y="74" text-anchor="middle" font-size="18" font-weight="700" fill="#0f172a">0h 00m</text>
+          <text x="78" y="96" text-anchor="middle" font-size="11" fill="#64748b">${escapeHtml(selectedMonth)}</text>
+        </svg>
+        <div class="muted-text">Check in or log a break to populate the MNC donut breakdown.</div>
+      </div>
+    `;
   }
 
-  const maxVal = Math.max(
-    1,
-    ...days.map(([, v]) => Math.max(v.checkIns * 15, v.bio + v.meeting + v.tea))
-  );
+  let offset = 0;
+  const circlesHtml = segments
+    .filter((s) => s.minutes > 0)
+    .map((s) => {
+      const length = (s.minutes / total) * circumference;
+      const circle = `
+        <circle
+          cx="78"
+          cy="78"
+          r="${radius}"
+          fill="none"
+          stroke="${s.color}"
+          stroke-width="18"
+          stroke-dasharray="${length.toFixed(2)} ${(circumference - length).toFixed(2)}"
+          stroke-dashoffset="${(-offset).toFixed(2)}"
+          transform="rotate(-90 78 78)"
+        />
+      `;
+      offset += length;
+      return circle;
+    })
+    .join("");
 
-  const barsHtml = days
-    .map(([dateKey, v]) => {
-      const attHeight = Math.round(((v.checkIns * 15) / maxVal) * 100);
-      const bioHeight = Math.round((v.bio / maxVal) * 100);
-      const meetHeight = Math.round((v.meeting / maxVal) * 100);
-      const teaHeight = Math.round((v.tea / maxVal) * 100);
-      const totalBreak = v.bio + v.meeting + v.tea;
-
+  const legendHtml = segments
+    .map((s) => {
+      const pct = Math.round((s.minutes / total) * 100);
       return `
-        <div style="flex:1;min-width:68px;display:flex;flex-direction:column;align-items:center;gap:6px;">
-          <div style="font-size:11px;color:#64748b;">${totalBreak}m brk</div>
-          <div style="width:100%;height:140px;display:flex;align-items:flex-end;justify-content:center;gap:4px;padding:6px;background:#f8fafc;border-radius:10px;border:1px solid #e2e8f0;">
-            <div title="Check-Ins: ${v.checkIns}" style="width:10px;height:${Math.max(attHeight, 8)}%;background:#10b981;border-radius:4px 4px 0 0;"></div>
-            <div title="Bio Break: ${v.bio} min" style="width:10px;height:${Math.max(bioHeight, v.bio ? 8 : 0)}%;background:#3b82f6;border-radius:4px 4px 0 0;"></div>
-            <div title="Meeting Break: ${v.meeting} min" style="width:10px;height:${Math.max(meetHeight, v.meeting ? 8 : 0)}%;background:#8b5cf6;border-radius:4px 4px 0 0;"></div>
-            <div title="Tea Break: ${v.tea} min" style="width:10px;height:${Math.max(teaHeight, v.tea ? 8 : 0)}%;background:#f59e0b;border-radius:4px 4px 0 0;"></div>
-          </div>
-          <div style="font-size:11px;font-weight:600;color:#334155;">${escapeHtml(dateKey.slice(5))}</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding:6px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;min-width:190px;">
+          <span style="display:flex;align-items:center;gap:8px;font-size:13px;color:#0f172a;">
+            <span style="width:10px;height:10px;border-radius:50%;background:${s.color};display:inline-block;"></span>
+            ${escapeHtml(s.label)}
+          </span>
+          <strong style="font-size:13px;color:#334155;">${formatDurationHm(s.minutes)} (${pct}%)</strong>
         </div>
       `;
     })
     .join("");
 
   return `
-    <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px;margin-top:8px;">
-      <span><strong style="color:#10b981;">■</strong> Check-In (scale)</span>
-      <span><strong style="color:#3b82f6;">■</strong> Bio Break (min)</span>
-      <span><strong style="color:#8b5cf6;">■</strong> Meeting Break (min)</span>
-      <span><strong style="color:#f59e0b;">■</strong> Tea Break (min)</span>
-    </div>
-    <div style="display:flex;gap:12px;align-items:flex-end;overflow-x:auto;margin-top:14px;padding-bottom:4px;">
-      ${barsHtml}
+    <div style="display:flex;align-items:center;gap:28px;flex-wrap:wrap;padding:10px 0;">
+      <svg width="156" height="156" viewBox="0 0 156 156" style="flex-shrink:0;">
+        <circle cx="78" cy="78" r="${radius}" fill="none" stroke="#f1f5f9" stroke-width="18" />
+        ${circlesHtml}
+        <text x="78" y="74" text-anchor="middle" font-size="16" font-weight="700" fill="#0f172a">${escapeHtml(formatDurationHm(netMinutes))}</text>
+        <text x="78" y="95" text-anchor="middle" font-size="11" fill="#64748b">Net Work</text>
+      </svg>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;flex:1;">
+        ${legendHtml}
+      </div>
     </div>
   `;
 }
@@ -125,6 +176,7 @@ export async function render({ container, actionsEl, user, profile }) {
   const role = profile.role || "employee";
   const isStaff = role === "admin" || role === "management";
   let selectedMonth = new Date().toISOString().slice(0, 7);
+  let liveTimerId = null;
 
   actionsEl.innerHTML = `
     <input id="attMonthFilter" type="month" class="input-field input-sm" value="${escapeHtml(selectedMonth)}" />
@@ -133,7 +185,12 @@ export async function render({ container, actionsEl, user, profile }) {
   `;
 
   const loadAttendance = async () => {
-    container.innerHTML = `<section class="glass-card p-24"><p class="muted-text">Loading attendance logs...</p></section>`;
+    if (liveTimerId) {
+      clearInterval(liveTimerId);
+      liveTimerId = null;
+    }
+
+    container.innerHTML = `<section class="glass-card p-24"><p class="muted-text">Loading MNC attendance suite...</p></section>`;
 
     const recordsQuery = isStaff
       ? collection(db, "attendance")
@@ -170,38 +227,57 @@ export async function render({ container, actionsEl, user, profile }) {
     const breaks = breakSnap.docs
       .map((d) => ({ id: d.id, ...d.data() }))
       .filter((b) => (b.dateKey || "").startsWith(selectedMonth))
-      .sort((a, b) => (toMillisSafe(b.startAt) || 0) - (toMillisSafe(a.startAt) || 0));
+      .sort((a, b) => (toDateSafe(b.startAt)?.getTime() || 0) - (toDateSafe(a.startAt)?.getTime() || 0));
 
     const activeBreak = breaks.find((b) => b.userId === user.uid && b.status === "active") || null;
 
+    const bioMinutes = breaks
+      .filter((b) => b.breakType === "bio_break")
+      .reduce((s, b) => s + Number(b.durationMinutes || 0), 0);
+    const meetingMinutes = breaks
+      .filter((b) => b.breakType === "meeting_break")
+      .reduce((s, b) => s + Number(b.durationMinutes || 0), 0);
+    const teaMinutes = breaks
+      .filter((b) => b.breakType === "tea_break")
+      .reduce((s, b) => s + Number(b.durationMinutes || 0), 0);
+
+    const timing = calculateWorkedMinutes(records, breaks);
     const lateCount = records.filter((r) => r.isLate).length;
-    const presentCount = records.length;
-    const totalBreakMinutes = breaks.reduce((sum, b) => sum + Number(b.durationMinutes || 0), 0);
+    const quotaPct = Math.min(100, Math.round((timing.breakMinutes / DAILY_BREAK_QUOTA_MINUTES) * 100));
+
+    const todayRecord = records.find((r) => r.userId === user.uid && r.dateKey === getTodayKey());
+    const shiftStateLabel = activeBreak
+      ? `On ${BREAK_LABELS[activeBreak.breakType] || "Break"}`
+      : todayRecord && !todayRecord.checkOutAt
+        ? "Shift Active"
+        : todayRecord?.checkOutAt
+          ? "Shift Completed"
+          : "Not Checked In";
 
     container.innerHTML = `
       <section class="stats-grid">
         <article class="glass-card stat-card">
-          <div class="stat-label">Logged Days (${escapeHtml(selectedMonth)})</div>
-          <div class="stat-value">${presentCount}</div>
-          <div class="stat-meta">${isStaff ? "All team entries" : "Your attendance days"}</div>
+          <div class="stat-label">Net Working Hours</div>
+          <div class="stat-value" id="liveNetHours">${escapeHtml(formatDurationHm(timing.netMinutes))}</div>
+          <div class="stat-meta">Shift: 09:30 AM – 06:30 PM · ${escapeHtml(shiftStateLabel)}</div>
         </article>
         <article class="glass-card stat-card">
-          <div class="stat-label">Late Marks</div>
-          <div class="stat-value ${lateCount > 0 ? "text-warning" : ""}">${lateCount}</div>
-          <div class="stat-meta">After 10:15 AM</div>
+          <div class="stat-label">Overtime & Late Marks</div>
+          <div class="stat-value ${lateCount > 0 ? "text-warning" : ""}">${escapeHtml(formatDurationHm(timing.overtimeMinutes))}</div>
+          <div class="stat-meta">${lateCount} late check-ins (after 10:15 AM)</div>
         </article>
         <article class="glass-card stat-card">
-          <div class="stat-label">Break Time (${escapeHtml(selectedMonth)})</div>
-          <div class="stat-value">${totalBreakMinutes}m</div>
-          <div class="stat-meta">${activeBreak ? `Active: ${escapeHtml(BREAK_LABELS[activeBreak.breakType] || activeBreak.breakType)}` : `${breaks.length} break logs`}</div>
+          <div class="stat-label">Break Utilization</div>
+          <div class="stat-value">${escapeHtml(formatDurationHm(timing.breakMinutes))}</div>
+          <div class="stat-meta">${quotaPct}% of ${DAILY_BREAK_QUOTA_MINUTES}m reference quota · ${breaks.length} logs</div>
         </article>
       </section>
 
       <section class="glass-card p-24 mt-20">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
           <div>
-            <h3>Attendance & Break Graph</h3>
-            <p class="muted-text" style="margin-top:4px;">Daily check-ins with Bio, Meeting, and Tea break minutes</p>
+            <h3>MNC Attendance & Break Donut</h3>
+            <p class="muted-text" style="margin-top:4px;">Live shift timing, Bio / Meeting / Tea break distribution</p>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <select id="breakTypeSelect" class="input-field input-sm" ${activeBreak ? "disabled" : ""}>
@@ -213,7 +289,22 @@ export async function render({ container, actionsEl, user, profile }) {
             <button type="button" id="endBreakBtn" class="btn-ghost" ${activeBreak ? "" : "disabled"}>End Break</button>
           </div>
         </div>
-        ${buildAttendanceBreakChartHtml(records, breaks, selectedMonth)}
+
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
+          <button type="button" class="btn-ghost btn-sm" data-quick-break="bio_break" ${activeBreak ? "disabled" : ""}>+ Bio Break</button>
+          <button type="button" class="btn-ghost btn-sm" data-quick-break="meeting_break" ${activeBreak ? "disabled" : ""}>+ Meeting Break</button>
+          <button type="button" class="btn-ghost btn-sm" data-quick-break="tea_break" ${activeBreak ? "disabled" : ""}>+ Tea Break</button>
+        </div>
+
+        <div class="mt-12">
+          ${buildDonutChartHtml({
+            netMinutes: timing.netMinutes,
+            bioMinutes,
+            meetingMinutes,
+            teaMinutes,
+            selectedMonth
+          })}
+        </div>
       </section>
 
       <section class="glass-card p-24 mt-20">
@@ -341,14 +432,16 @@ export async function render({ container, actionsEl, user, profile }) {
       </section>
     `;
 
-    document.getElementById("attMonthFilter")?.addEventListener("change", (e) => {
-      selectedMonth = e.target.value || new Date().toISOString().slice(0, 7);
-      loadAttendance();
-    }, { once: true });
+    // Live timer update every 60s when shift is active
+    liveTimerId = setInterval(() => {
+      const el = document.getElementById("liveNetHours");
+      if (!el) return;
+      const updated = calculateWorkedMinutes(records, breaks, Date.now());
+      el.textContent = formatDurationHm(updated.netMinutes);
+    }, 60000);
 
-    document.getElementById("startBreakBtn")?.addEventListener("click", async () => {
+    const startBreakByType = async (breakType) => {
       if (activeBreak) return;
-      const breakType = document.getElementById("breakTypeSelect")?.value || "bio_break";
       const todayKey = getTodayKey();
       const ref = await addDoc(collection(db, "attendanceBreaks"), {
         userId: user.uid,
@@ -362,11 +455,27 @@ export async function render({ container, actionsEl, user, profile }) {
       });
       await logActivity(user.uid, "attendance.break_start", "attendanceBreak", ref.id, { dateKey: todayKey, breakType });
       await loadAttendance();
+    };
+
+    document.getElementById("attMonthFilter")?.addEventListener("change", (e) => {
+      selectedMonth = e.target.value || new Date().toISOString().slice(0, 7);
+      loadAttendance();
     }, { once: true });
+
+    document.getElementById("startBreakBtn")?.addEventListener("click", async () => {
+      const breakType = document.getElementById("breakTypeSelect")?.value || "bio_break";
+      await startBreakByType(breakType);
+    }, { once: true });
+
+    container.querySelectorAll("[data-quick-break]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        await startBreakByType(btn.dataset.quickBreak);
+      }, { once: true });
+    });
 
     document.getElementById("endBreakBtn")?.addEventListener("click", async () => {
       if (!activeBreak) return;
-      const startMs = toMillisSafe(activeBreak.startAt) || Date.now();
+      const startMs = toDateSafe(activeBreak.startAt)?.getTime() || Date.now();
       const durationMinutes = Math.max(1, Math.round((Date.now() - startMs) / 60000));
       await updateDoc(doc(db, "attendanceBreaks", activeBreak.id), {
         status: "completed",
