@@ -34,6 +34,20 @@ function isEmailVerificationExempt(user) {
   return normalizeEmail(user?.email) === ADMIN_EMAIL;
 }
 
+function getSessionMeta() {
+  if (typeof navigator === "undefined") return {};
+  return {
+    platform: navigator.platform || "unknown",
+    language: navigator.language || "en",
+    userAgent: navigator.userAgent || "unknown",
+    screen:
+      typeof window !== "undefined"
+        ? `${window.screen?.width || 0}x${window.screen?.height || 0}`
+        : "unknown",
+    clientTime: new Date().toISOString()
+  };
+}
+
 function showAlert(el, message, type = "error") {
   if (!el) return;
   el.textContent = message;
@@ -55,6 +69,7 @@ export async function logActivity(actorUid, action, targetType, targetId, detail
       targetType,
       targetId,
       details,
+      sessionMeta: getSessionMeta(),
       createdAt: serverTimestamp()
     });
   } catch (err) {
@@ -82,7 +97,12 @@ export function requireAuthenticatedSession(onReady) {
       return;
     }
 
-    await user.reload();
+    try {
+      await user.reload();
+    } catch (err) {
+      console.warn("Session reload skipped:", err?.code || err);
+    }
+
     if (!user.emailVerified && !isEmailVerificationExempt(user)) {
       await signOut(auth);
       window.location.replace("./index.html?verify=required");
@@ -170,7 +190,11 @@ function initAuthPage() {
 
     try {
       const cred = await signInWithEmailAndPassword(auth, email, password);
-      await cred.user.reload();
+      try {
+        await cred.user.reload();
+      } catch (err) {
+        console.warn("User reload skipped:", err?.code || err);
+      }
 
       if (!cred.user.emailVerified && !isEmailVerificationExempt(cred.user)) {
         lastUnverifiedUser = cred.user;
@@ -198,6 +222,16 @@ function initAuthPage() {
         showAlert(alertBox, "Your account is awaiting admin approval.", "warning");
         return;
       }
+
+      await setDoc(
+        doc(db, "users", cred.user.uid),
+        {
+          lastLoginAt: serverTimestamp(),
+          lastLoginMethod: "password",
+          lastSessionMeta: getSessionMeta()
+        },
+        { merge: true }
+      );
 
       await logActivity(cred.user.uid, "auth.signin", "user", cred.user.uid, { method: "password" });
       window.location.replace("./app.html");
@@ -231,8 +265,6 @@ function initAuthPage() {
       await updateProfile(cred.user, { displayName: fullName });
       await sendEmailVerification(cred.user);
 
-      // Note: Employee invite code verification/consumption should be enforced via
-      // a trusted Cloud Function / Admin workflow so regular users cannot read codes.
       const initialStatus = roleType === "management" ? "pending" : "pending_code_verification";
 
       await setDoc(doc(db, "users", cred.user.uid), {
@@ -318,6 +350,16 @@ function initAuthPage() {
         showAlert(alertBox, "Account is pending approval or disabled.", "warning");
         return;
       }
+
+      await setDoc(
+        doc(db, "users", cred.user.uid),
+        {
+          lastLoginAt: serverTimestamp(),
+          lastLoginMethod: "google",
+          lastSessionMeta: getSessionMeta()
+        },
+        { merge: true }
+      );
 
       await logActivity(cred.user.uid, "auth.signin", "user", cred.user.uid, { method: "google" });
       window.location.replace("./app.html");
