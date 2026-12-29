@@ -1,4 +1,4 @@
-// Role-aware Dashboard module for Webnocks CRM
+// Role-aware Dashboard module for Webnocks CRM (with Login Details, Session Meta & Team Status)
 import { db } from "./firebase-config.js";
 import {
   collection,
@@ -7,6 +7,14 @@ import {
   where
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 function toDateSafe(value) {
   if (!value) return null;
   if (typeof value.toDate === "function") return value.toDate();
@@ -14,7 +22,29 @@ function toDateSafe(value) {
   return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
-async function safeCount(q) {
+function formatDateTimeSafe(value) {
+  const dt = toDateSafe(value);
+  if (!dt) return "-";
+  return dt.toLocaleString("en-US", {
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
+}
+
+function detectBrowserName(userAgent = "") {
+  const ua = String(userAgent || "");
+  if (!ua) return "Unknown";
+  if (ua.includes("Edg/")) return "Edge";
+  if (ua.includes("OPR/") || ua.includes("Opera")) return "Opera";
+  if (ua.includes("Chrome/")) return "Chrome";
+  if (ua.includes("Firefox/")) return "Firefox";
+  if (ua.includes("Safari/") && !ua.includes("Chrome/")) return "Safari";
+  return "Browser";
+}
+
+async function safeDocs(q) {
   try {
     const snap = await getDocs(q);
     return snap.docs;
@@ -38,7 +68,7 @@ export async function render({ container, actionsEl, user, profile, navigateTo }
   const loadAndRender = async () => {
     container.innerHTML = `
       <section class="glass-card p-24">
-        <p class="muted-text">Loading dashboard metrics...</p>
+        <p class="muted-text">Loading Webnocks dashboard metrics...</p>
       </section>
     `;
 
@@ -58,11 +88,21 @@ export async function render({ container, actionsEl, user, profile, navigateTo }
       ? collection(db, "projects")
       : query(collection(db, "projects"), where("teamUids", "array-contains", user.uid));
 
-    const [leadsDocs, attendanceDocs, leavesDocs, projectsDocs] = await Promise.all([
-      safeCount(leadsQuery),
-      safeCount(attendanceQuery),
-      safeCount(leavesQuery),
-      safeCount(projectsQuery)
+    const usersQuery = isStaff
+      ? collection(db, "users")
+      : query(collection(db, "users"), where("uid", "==", user.uid));
+
+    const logsQuery = isStaff
+      ? collection(db, "activityLogs")
+      : query(collection(db, "activityLogs"), where("actorUid", "==", user.uid));
+
+    const [leadsDocs, attendanceDocs, leavesDocs, projectsDocs, usersDocs, logsDocs] = await Promise.all([
+      safeDocs(leadsQuery),
+      safeDocs(attendanceQuery),
+      safeDocs(leavesQuery),
+      safeDocs(projectsQuery),
+      safeDocs(usersQuery),
+      safeDocs(logsQuery)
     ]);
 
     const now = new Date();
@@ -88,8 +128,29 @@ export async function render({ container, actionsEl, user, profile, navigateTo }
     });
 
     const todayKey = now.toISOString().slice(0, 10);
-    const todayAttendance = attendanceDocs.filter((d) => d.data().dateKey === todayKey).length;
+    const todayRecords = attendanceDocs.filter((d) => d.data().dateKey === todayKey);
+    const todayAttendance = todayRecords.length;
     const activeProjects = projectsDocs.filter((d) => (d.data().status || "active") !== "completed").length;
+
+    const usersMap = new Map(
+      usersDocs.map((d) => [d.id, { id: d.id, ...d.data() }])
+    );
+    if (!usersMap.has(user.uid)) {
+      usersMap.set(user.uid, { id: user.uid, ...profile, email: user.email });
+    }
+
+    const loginRows = [...usersMap.values()]
+      .sort((a, b) => (toDateSafe(b.lastLoginAt)?.getTime() || 0) - (toDateSafe(a.lastLoginAt)?.getTime() || 0))
+      .slice(0, 8);
+
+    const signInLogs = logsDocs
+      .map((d) => ({ id: d.id, ...d.data() }))
+      .filter((l) => l.action === "auth.signin")
+      .sort((a, b) => (toDateSafe(b.createdAt)?.getTime() || 0) - (toDateSafe(a.createdAt)?.getTime() || 0))
+      .slice(0, 8);
+
+    const myMeta = profile.lastSessionMeta || {};
+    const myBrowser = detectBrowserName(myMeta.userAgent);
 
     container.innerHTML = `
       <section class="stats-grid">
@@ -120,6 +181,35 @@ export async function render({ container, actionsEl, user, profile, navigateTo }
 
       <section class="glass-card p-24 mt-20">
         <div class="section-header">
+          <h3>Current Session & Login Details</h3>
+          <span class="badge status-active">${escapeHtml((profile.lastLoginMethod || "session").toUpperCase())}</span>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-top:12px;">
+          <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
+            <div class="muted-text" style="font-size:12px;">Signed-In Account</div>
+            <div style="font-weight:700;margin-top:4px;">${escapeHtml(profile.fullName || user.email || user.uid)}</div>
+            <div class="muted-text" style="font-size:12px;">${escapeHtml(user.email || "-")}</div>
+          </div>
+          <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
+            <div class="muted-text" style="font-size:12px;">Last Login Time</div>
+            <div style="font-weight:700;margin-top:4px;">${escapeHtml(formatDateTimeSafe(profile.lastLoginAt))}</div>
+            <div class="muted-text" style="font-size:12px;">Role: ${escapeHtml(role)}</div>
+          </div>
+          <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
+            <div class="muted-text" style="font-size:12px;">Device & Browser</div>
+            <div style="font-weight:700;margin-top:4px;">${escapeHtml(myMeta.platform || "Unknown")} · ${escapeHtml(myBrowser)}</div>
+            <div class="muted-text" style="font-size:12px;">Screen: ${escapeHtml(myMeta.screen || "-")}</div>
+          </div>
+          <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
+            <div class="muted-text" style="font-size:12px;">Locale & Mode</div>
+            <div style="font-weight:700;margin-top:4px;">${escapeHtml(myMeta.language || "en")}</div>
+            <div class="muted-text" style="font-size:12px;">Today Logs: ${todayAttendance}</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="glass-card p-24 mt-20">
+        <div class="section-header">
           <h3>Overdue Follow-Ups</h3>
           <button type="button" id="viewAllLeadsBtn" class="btn-ghost">Open Pipeline</button>
         </div>
@@ -142,9 +232,9 @@ export async function render({ container, actionsEl, user, profile, navigateTo }
                       .map(
                         (item) => `
                           <tr class="row-overdue">
-                            <td>${item.name}</td>
-                            <td>${item.company}</td>
-                            <td>${item.followUpDate.toLocaleDateString("en-US")}</td>
+                            <td>${escapeHtml(item.name)}</td>
+                            <td>${escapeHtml(item.company)}</td>
+                            <td>${escapeHtml(item.followUpDate.toLocaleDateString("en-US"))}</td>
                           </tr>
                         `
                       )
@@ -154,6 +244,85 @@ export async function render({ container, actionsEl, user, profile, navigateTo }
               </div>
             `
         }
+      </section>
+
+      <section class="glass-card p-24 mt-20">
+        <div class="section-header">
+          <h3>${isStaff ? "Team Login Details" : "My Login History"}</h3>
+          <span class="muted-text">${loginRows.length} account(s)</span>
+        </div>
+        <div class="table-wrap mt-12">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Member</th>
+                <th>Role</th>
+                <th>Method</th>
+                <th>Platform / Browser</th>
+                <th>Last Login</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                loginRows.length === 0
+                  ? `<tr><td colspan="5" class="muted-text">No login records found.</td></tr>`
+                  : loginRows
+                      .map((u) => {
+                        const meta = u.lastSessionMeta || {};
+                        return `
+                          <tr>
+                            <td>${escapeHtml(u.fullName || u.email || u.id)}</td>
+                            <td>${escapeHtml(u.role || "employee")}</td>
+                            <td>${escapeHtml(u.lastLoginMethod || u.provider || "password")}</td>
+                            <td>${escapeHtml(`${meta.platform || "-"} · ${detectBrowserName(meta.userAgent)}`)}</td>
+                            <td>${escapeHtml(formatDateTimeSafe(u.lastLoginAt))}</td>
+                          </tr>
+                        `;
+                      })
+                      .join("")
+              }
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="glass-card p-24 mt-20">
+        <div class="section-header">
+          <h3>Recent Sign-In Activity</h3>
+          <span class="muted-text">${signInLogs.length} log(s)</span>
+        </div>
+        <div class="table-wrap mt-12">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Member</th>
+                <th>Method</th>
+                <th>Device</th>
+                <th>Timestamp</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                signInLogs.length === 0
+                  ? `<tr><td colspan="4" class="muted-text">No sign-in activity logs yet.</td></tr>`
+                  : signInLogs
+                      .map((log) => {
+                        const u = usersMap.get(log.actorUid);
+                        const meta = log.sessionMeta || {};
+                        return `
+                          <tr>
+                            <td>${escapeHtml(u?.fullName || u?.email || log.actorUid || "-")}</td>
+                            <td>${escapeHtml(log.details?.method || "session")}</td>
+                            <td>${escapeHtml(`${meta.platform || "-"} · ${detectBrowserName(meta.userAgent)}`)}</td>
+                            <td>${escapeHtml(formatDateTimeSafe(log.createdAt))}</td>
+                          </tr>
+                        `;
+                      })
+                      .join("")
+              }
+            </tbody>
+          </table>
+        </div>
       </section>
     `;
 
