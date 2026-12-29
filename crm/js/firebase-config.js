@@ -38,13 +38,13 @@ enableIndexedDbPersistence(db).catch((error) => {
 });
 ```[cite: 12]
 
-## 2. गिटहब में सेव करने के चरण (Save on GitHub)
-* पहले टैब (**Editing crm.webnocks.work**) पर क्लिक करें[cite: 12]।
-* पुरानी सामग्री हटाकर ऊपर वाला पूरा कोड पेस्ट करें।
-* नीचे **Commit changes** दबाकर सेव करें।
+* Click **Commit changes** to save the file.
 
-## 3. आख़िरी जाँच (Live Login)
-* अपनी **ग्राहक संबंध प्रबंधन (Customer Relationship Management — CRM)** साइट पर **हार्ड रिफ़्रेश (Hard Refresh — `Ctrl + Shift + R`)** करें।
-* `admin@webnocks.work` और पासवर्ड से लॉगिन करके देखें।
+## 2. Quick Sanity Checks Before Testing
+* **Firestore Admin Doc:** Confirm `/users/GageEOlxpbOWQAe8lWJPFkW8FDu1` has `email`, `fullName`, `role: "admin"`, and `status: "active"`[cite: 9, 11].
+* **Authorized Domains:** In **Firebase Console > Authentication > Settings > Authorized domains**, verify your CRM domain(s) are listed.
 
-लॉगिन के बाद डैशबोर्ड खुल जाए तो बता दें, या कोई त्रुटि (Error) आए तो उसका स्क्रीनशॉट भेज दें।
+## 3. Live Login Test
+* Open your CRM site and do a hard refresh (`Ctrl + Shift + R`).
+* Sign in with `admin@webnocks.work` and check `#dashboard`, `#leaves`, `#helpdesk`, `#reports`, and `#admin`.
+* If anything fails, share the console error or screenshot.
