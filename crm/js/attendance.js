@@ -1,4 +1,4 @@
-// Webnocks Attendance Suite: Final Edition (Once-Per-Day Lock, 9h Live Target, 1h Break Quota, Red Warning, Donut & CSV)
+// Webnocks Attendance Suite: Final English Edition (Clean Watch, End-of-Day 9h Warning, 1/day Lock, Donut & CSV)
 import { db } from "./firebase-config.js";
 import { logActivity } from "./auth.js";
 import {
@@ -14,8 +14,8 @@ import {
 
 const LATE_CUTOFF_HOUR = 10;
 const LATE_CUTOFF_MINUTE = 15;
-const SHIFT_TARGET_MINUTES = 9 * 60; // 9 hours target regardless of login time
-const DAILY_BREAK_QUOTA_MINUTES = 60; // 1 hour break quota inside 9h shift
+const SHIFT_TARGET_MINUTES = 9 * 60;
+const DAILY_BREAK_QUOTA_MINUTES = 60;
 
 const BREAK_LABELS = {
   bio_break: "Bio Break",
@@ -73,7 +73,7 @@ function formatDurationHm(totalMinutes) {
 }
 
 function formatLiveElapsed(startDate, nowMs = Date.now()) {
-  if (!startDate) return "--:--:--";
+  if (!startDate) return "00:00:00";
   const sec = Math.max(0, Math.floor((nowMs - startDate.getTime()) / 1000));
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
@@ -124,7 +124,8 @@ function getRecordMetrics(record, breaks, nowMs = Date.now()) {
   const overtimeMinutes = Math.max(0, netMinutes - SHIFT_TARGET_MINUTES);
   const shortfallMinutes = Math.max(0, SHIFT_TARGET_MINUTES - netMinutes);
   const isCompleted = Boolean(record.checkOutAt);
-  const isUnder9h = isCompleted ? netMinutes < SHIFT_TARGET_MINUTES : false;
+  const isPastDay = Boolean(record.dateKey && record.dateKey < getTodayKey());
+  const isUnder9h = (isCompleted || isPastDay) && netMinutes < SHIFT_TARGET_MINUTES;
 
   return {
     grossMinutes: Math.round(grossMinutes),
@@ -355,7 +356,7 @@ export async function render({ container, actionsEl, user, profile }) {
       : isShiftRunning
         ? `Live 9h Shift (${todayRecord.workMode || "Office"})`
         : hasCheckedOut
-          ? "Day Locked ✓"
+          ? "Day Locked"
           : "Not Punched";
 
     const shiftDotColor = activeBreak
@@ -367,27 +368,27 @@ export async function render({ container, actionsEl, user, profile }) {
           : "#94a3b8";
 
     actionsEl.innerHTML = `
-      <div id="liveShiftPill" style="display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:#f1f5f9;border:1px solid #cbd5e1;font-size:12px;font-weight:600;color:#0f172a;">
+      <div id="liveShiftPill" style="display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:#f1f5f9;border:1px solid #cbd5e1;font-size:12px;font-weight:600;color:#0f172a;white-space:nowrap;flex-shrink:0;">
         <span style="width:8px;height:8px;border-radius:50%;background:${shiftDotColor};display:inline-block;"></span>
         <span>${escapeHtml(shiftPillText)}</span>
-        <span id="liveShiftClock" style="font-variant-numeric:tabular-nums;color:#334155;">${checkInDate ? formatLiveElapsed(checkInDate) : "--:--:--"}</span>
+        <span id="liveShiftClock" style="font-family:monospace;font-variant-numeric:tabular-nums;color:#0f172a;background:#ffffff;padding:2px 7px;border-radius:999px;border:1px solid #e2e8f0;">${checkInDate ? formatLiveElapsed(checkInDate) : "00:00:00"}</span>
       </div>
-      <select id="attWorkModeSelect" class="input-field input-sm" ${hasCheckedIn ? "disabled" : ""}>
+      <select id="attWorkModeSelect" class="input-field input-sm" style="width:auto;flex-shrink:0;" ${hasCheckedIn ? "disabled" : ""}>
         <option value="Office" ${workMode === "Office" ? "selected" : ""}>Office</option>
         <option value="WFH" ${workMode === "WFH" ? "selected" : ""}>WFH</option>
       </select>
-      <input id="attMonthFilter" type="month" class="input-field input-sm" value="${escapeHtml(selectedMonth)}" ${showAllMonths ? "disabled" : ""} />
-      <button type="button" id="attAllMonthsBtn" class="btn-ghost">${showAllMonths ? "Month View" : "All Months"}</button>
-      <button type="button" id="attExportCsvBtn" class="btn-ghost">Export Report</button>
+      <input id="attMonthFilter" type="month" class="input-field input-sm" style="width:auto;flex-shrink:0;" value="${escapeHtml(selectedMonth)}" ${showAllMonths ? "disabled" : ""} />
+      <button type="button" id="attAllMonthsBtn" class="btn-ghost" style="white-space:nowrap;flex-shrink:0;">${showAllMonths ? "Month View" : "All Months"}</button>
+      <button type="button" id="attExportCsvBtn" class="btn-ghost" style="white-space:nowrap;flex-shrink:0;">Export Report</button>
       ${
         !hasCheckedIn
-          ? `<button type="button" id="attCheckInBtn" class="btn-primary">Check In (1/day)</button>`
+          ? `<button type="button" id="attCheckInBtn" class="btn-primary" style="white-space:nowrap;flex-shrink:0;">Check In</button>`
           : isShiftRunning
             ? `
-              <span class="badge status-active" style="padding:8px 12px;">Punched In ✓</span>
-              <button type="button" id="attCheckOutBtn" class="btn-primary" style="background:#dc2626;border-color:#dc2626;">Check Out</button>
+              <span class="badge status-active" style="padding:8px 12px;white-space:nowrap;flex-shrink:0;">Checked In</span>
+              <button type="button" id="attCheckOutBtn" class="btn-primary" style="background:#dc2626;border-color:#dc2626;white-space:nowrap;flex-shrink:0;">Check Out</button>
             `
-            : `<span class="badge" style="padding:8px 12px;background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;">Day Punch Locked ✓</span>`
+            : `<span class="badge" style="padding:8px 12px;background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;white-space:nowrap;flex-shrink:0;">Day Locked</span>`
       }
     `;
 
@@ -401,10 +402,12 @@ export async function render({ container, actionsEl, user, profile }) {
     const monthlySummary = buildMonthlySummaryRows(records, allBreaks, nameMap);
     const periodLabel = showAllMonths ? "All Months" : selectedMonth;
 
-    const showRedWarning = Boolean(todayMetrics?.isUnder9h) || timing.under9hCount > 0;
-    const warningMessage = todayMetrics?.isUnder9h
-      ? `Warning: Aaj ki shift ${formatDurationHm(todayMetrics.netMinutes)} mein complete hui, jo 9h 00m target se ${formatDurationHm(todayMetrics.shortfallMinutes)} kam hai.`
-      : `${timing.under9hCount} completed shift(s) in ${periodLabel} are under the 9h 00m requirement.`;
+    // Show red 9-hour warning only after shift completion (Check Out) or for past days
+    const pastRecordsUnder9h = records.filter((r) => r.dateKey !== getTodayKey() && getRecordMetrics(r, allBreaks).isUnder9h).length;
+    const showRedWarning = Boolean(todayMetrics?.isCompleted && todayMetrics?.isUnder9h) || pastRecordsUnder9h > 0;
+    const warningMessage = todayMetrics?.isCompleted && todayMetrics?.isUnder9h
+      ? `Completed shift net time is ${formatDurationHm(todayMetrics.netMinutes)}, which is ${formatDurationHm(todayMetrics.shortfallMinutes)} short of the 9h 00m requirement.`
+      : `${pastRecordsUnder9h} completed/past shift(s) in ${periodLabel} are under the 9h 00m requirement.`;
 
     container.innerHTML = `
       ${
@@ -412,7 +415,7 @@ export async function render({ container, actionsEl, user, profile }) {
           ? `
             <section style="padding:14px 18px;border-radius:14px;background:#fef2f2;border:1px solid #f87171;color:#991b1b;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
               <div>
-                <strong style="font-size:14px;">⚠ 9-Hour Shift Warning</strong>
+                <strong style="font-size:14px;">9-Hour Shift Warning</strong>
                 <div style="font-size:13px;margin-top:2px;">${escapeHtml(warningMessage)}</div>
               </div>
               <span class="badge" style="background:#dc2626;color:#fff;">Under 9h</span>
@@ -447,7 +450,7 @@ export async function render({ container, actionsEl, user, profile }) {
           </div>
           ${
             lastRecord
-              ? `<span class="badge ${lastMetrics?.isUnder9h ? "" : lastRecord.isLate ? "status-pending" : "status-active"}" style="${lastMetrics?.isUnder9h ? "background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;" : ""}">${lastMetrics?.isUnder9h ? "Under 9h Warning" : lastRecord.isLate ? "Late Punch" : "On Time"}</span>`
+              ? `<span class="badge ${lastMetrics?.isUnder9h ? "" : lastRecord.isLate ? "status-pending" : "status-active"}" style="${lastMetrics?.isUnder9h ? "background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;" : ""}">${lastMetrics?.isUnder9h ? "Under 9h" : lastRecord.isLate ? "Late Punch" : "On Time"}</span>`
               : ""
           }
         </div>
@@ -697,7 +700,7 @@ export async function render({ container, actionsEl, user, profile }) {
     const updateLiveClock = () => {
       const clockEl = document.getElementById("liveShiftClock");
       if (clockEl) {
-        clockEl.textContent = checkInDate ? formatLiveElapsed(checkInDate, Date.now()) : "--:--:--";
+        clockEl.textContent = checkInDate ? formatLiveElapsed(checkInDate, Date.now()) : "00:00:00";
       }
       if (todayRecord) {
         const m = getRecordMetrics(todayRecord, allBreaks, Date.now());
@@ -836,7 +839,7 @@ export async function render({ container, actionsEl, user, profile }) {
         (d) => d.userId === user.uid && d.dateKey === todayKey
       );
       if (existing) {
-        alert("Aaj ka punch ho chuka hai. Din mein kewl ek baar check-in allowed hai.");
+        alert("Only one check-in is allowed per day.");
         return;
       }
       const now = new Date();
@@ -865,7 +868,7 @@ export async function render({ container, actionsEl, user, profile }) {
         return;
       }
       if (existing.checkOutAt) {
-        alert("Aaj ka check-out already locked hai.");
+        alert("Today's check-out is already locked.");
         return;
       }
       await updateDoc(doc(db, "attendance", existing.id), {
