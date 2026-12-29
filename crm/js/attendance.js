@@ -1,4 +1,4 @@
-// Webnocks Attendance Suite: Clean Final Edition (No Break-After-Checkout, Smart Watch, 1/day Lock, Donut & CSV)
+// Webnocks Attendance Suite: VIP Final Edition (Clear Break Banner, Smart 9h Warning, Crisp Watch, 1/day Lock, Donut & CSV)
 import { db } from "./firebase-config.js";
 import { logActivity } from "./auth.js";
 import {
@@ -244,7 +244,7 @@ function buildDonutChartHtml({ netMinutes, bioMinutes, meetingMinutes, teaMinute
     .map((s) => {
       const pct = Math.round((s.minutes / total) * 100);
       return `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding:6px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;min-width:190px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;min-width:190px;">
           <span style="display:flex;align-items:center;gap:8px;font-size:13px;color:#0f172a;">
             <span style="width:10px;height:10px;border-radius:50%;background:${s.color};display:inline-block;"></span>
             ${escapeHtml(s.label)}
@@ -352,7 +352,7 @@ export async function render({ container, actionsEl, user, profile }) {
     const todayPct9h = todayMetrics ? Math.min(100, Math.round((todayMetrics.netMinutes / SHIFT_TARGET_MINUTES) * 100)) : 0;
 
     const shiftPillText = activeBreak
-      ? `Break: ${BREAK_LABELS[activeBreak.breakType] || "Active"}`
+      ? `${BREAK_LABELS[activeBreak.breakType] || "Break"} Active`
       : isShiftRunning
         ? `Live 9h (${todayRecord.workMode || "Office"})`
         : hasCheckedOut
@@ -380,7 +380,7 @@ export async function render({ container, actionsEl, user, profile }) {
           : "00:00:00";
 
     actionsEl.innerHTML = `
-      <div id="liveShiftPill" style="display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:#f1f5f9;border:1px solid #cbd5e1;font-size:12px;font-weight:600;color:#0f172a;white-space:nowrap;flex-shrink:0;">
+      <div id="liveShiftPill" style="display:inline-flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:${activeBreak ? "#fef3c7" : "#f1f5f9"};border:1px solid ${activeBreak ? "#f59e0b" : "#cbd5e1"};font-size:12px;font-weight:600;color:#0f172a;white-space:nowrap;flex-shrink:0;">
         <span style="width:8px;height:8px;border-radius:50%;background:${shiftDotColor};display:inline-block;"></span>
         <span>${escapeHtml(shiftPillText)}</span>
         <span id="liveShiftClock" style="font-family:monospace;font-variant-numeric:tabular-nums;color:#0f172a;background:#ffffff;padding:2px 7px;border-radius:999px;border:1px solid #e2e8f0;">${escapeHtml(initialClockText)}</span>
@@ -414,12 +414,11 @@ export async function render({ container, actionsEl, user, profile }) {
     const monthlySummary = buildMonthlySummaryRows(records, allBreaks, nameMap);
     const periodLabel = showAllMonths ? "All Months" : selectedMonth;
 
-    // Show red 9-hour warning only after shift completion (Check Out)
-    const completedUnder9h = records.filter((r) => getRecordMetrics(r, allBreaks).isUnder9h).length;
-    const showRedWarning = Boolean(todayMetrics?.isCompleted && todayMetrics?.isUnder9h) || (!todayRecord && completedUnder9h > 0);
+    // Show red 9h warning strictly after shift completion (Check Out) for a completed under-9h shift
+    const showRedWarning = Boolean(todayMetrics?.isCompleted && todayMetrics?.isUnder9h);
     const warningMessage = todayMetrics?.isCompleted && todayMetrics?.isUnder9h
       ? `Completed shift net time is ${formatDurationHm(todayMetrics.netMinutes)}, which is ${formatDurationHm(todayMetrics.shortfallMinutes)} short of the 9h 00m requirement.`
-      : `${completedUnder9h} completed shift(s) in ${periodLabel} ended under the 9h 00m requirement.`;
+      : "";
 
     const canStartBreak = isShiftRunning && !activeBreak;
     const canEndBreak = isShiftRunning && Boolean(activeBreak);
@@ -439,6 +438,20 @@ export async function render({ container, actionsEl, user, profile }) {
           : ""
       }
 
+      ${
+        activeBreak
+          ? `
+            <section style="padding:14px 18px;border-radius:14px;background:#fffbeb;border:1px solid #f59e0b;color:#92400e;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px;">
+              <div>
+                <strong style="font-size:14px;">${escapeHtml(BREAK_LABELS[activeBreak.breakType] || "Break")} In Progress</strong>
+                <div style="font-size:13px;margin-top:2px;">Started at ${escapeHtml(formatTimeSafe(activeBreak.startAt))} · Click End Break when you return to your shift.</div>
+              </div>
+              <button type="button" id="bannerEndBreakBtn" class="btn-primary" style="background:#d97706;border-color:#d97706;">End Break</button>
+            </section>
+          `
+          : ""
+      }
+
       <section class="stats-grid">
         <article class="glass-card stat-card">
           <div class="stat-label">9h Live Shift Progress</div>
@@ -446,8 +459,8 @@ export async function render({ container, actionsEl, user, profile }) {
           <div class="stat-meta" id="live9hMeta">${todayMetrics ? `${todayPct9h}% of 9h target · ${formatDurationHm(todayRemaining9h)} left` : `Target: 9h 00m (Any login time)`}</div>
         </article>
         <article class="glass-card stat-card">
-          <div class="stat-label">Overtime & Under-9h Alerts</div>
-          <div class="stat-value ${timing.under9hCount > 0 ? "text-warning" : ""}">${escapeHtml(formatDurationHm(timing.overtimeMinutes))}</div>
+          <div class="stat-label">Overtime &amp; Punctuality</div>
+          <div class="stat-value">${escapeHtml(formatDurationHm(timing.overtimeMinutes))}</div>
           <div class="stat-meta">${timing.under9hCount} under-9h completed · ${lateCount} late marks</div>
         </article>
         <article class="glass-card stat-card">
@@ -460,7 +473,7 @@ export async function render({ container, actionsEl, user, profile }) {
       <section class="glass-card p-24 mt-20">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
           <div>
-            <h3>Last Attendance & Shift Breakdown</h3>
+            <h3>Last Attendance &amp; Shift Breakdown</h3>
             <p class="muted-text" style="margin-top:4px;">Once-per-day punch policy · 9h net shift target · 1h break allowance</p>
           </div>
           ${
@@ -474,7 +487,7 @@ export async function render({ container, actionsEl, user, profile }) {
             ? `
               <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-top:16px;">
                 <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
-                  <div class="muted-text" style="font-size:12px;">Member & Date</div>
+                  <div class="muted-text" style="font-size:12px;">Member &amp; Date</div>
                   <div style="font-weight:700;margin-top:4px;">${escapeHtml(lastMemberName)}</div>
                   <div class="muted-text" style="font-size:12px;">${escapeHtml(lastRecord.dateKey || "-")} · ${escapeHtml(lastRecord.workMode || "Office")}</div>
                 </div>
@@ -502,8 +515,8 @@ export async function render({ container, actionsEl, user, profile }) {
       <section class="glass-card p-24 mt-20">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;">
           <div>
-            <h3>Webnocks Attendance & Break Donut</h3>
-            <p class="muted-text" style="margin-top:4px;">${isShiftRunning ? "Shift active · breaks enabled" : "Breaks are available only during an active shift"} (${escapeHtml(periodLabel)})</p>
+            <h3>Webnocks Attendance &amp; Break Donut</h3>
+            <p class="muted-text" style="margin-top:4px;">${activeBreak ? `Currently on ${BREAK_LABELS[activeBreak.breakType] || "Break"}` : isShiftRunning ? "Shift active · breaks enabled" : "Breaks are available only during an active shift"} (${escapeHtml(periodLabel)})</p>
           </div>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <select id="breakTypeSelect" class="input-field input-sm" ${canStartBreak ? "" : "disabled"}>
@@ -830,18 +843,7 @@ export async function render({ container, actionsEl, user, profile }) {
       await loadAttendance();
     };
 
-    document.getElementById("startBreakBtn")?.addEventListener("click", async () => {
-      const breakType = document.getElementById("breakTypeSelect")?.value || "bio_break";
-      await startBreakByType(breakType);
-    }, { once: true });
-
-    container.querySelectorAll("[data-quick-break]").forEach((btn) => {
-      btn.addEventListener("click", async () => {
-        await startBreakByType(btn.dataset.quickBreak);
-      }, { once: true });
-    });
-
-    document.getElementById("endBreakBtn")?.addEventListener("click", async () => {
+    const endActiveBreak = async () => {
       if (!canEndBreak || !activeBreak) return;
       const startMs = toDateSafe(activeBreak.startAt)?.getTime() || Date.now();
       const durationMinutes = Math.max(1, Math.round((Date.now() - startMs) / 60000));
@@ -856,7 +858,21 @@ export async function render({ container, actionsEl, user, profile }) {
         durationMinutes
       });
       await loadAttendance();
+    };
+
+    document.getElementById("startBreakBtn")?.addEventListener("click", async () => {
+      const breakType = document.getElementById("breakTypeSelect")?.value || "bio_break";
+      await startBreakByType(breakType);
     }, { once: true });
+
+    container.querySelectorAll("[data-quick-break]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        await startBreakByType(btn.dataset.quickBreak);
+      }, { once: true });
+    });
+
+    document.getElementById("endBreakBtn")?.addEventListener("click", endActiveBreak, { once: true });
+    document.getElementById("bannerEndBreakBtn")?.addEventListener("click", endActiveBreak, { once: true });
 
     document.getElementById("attCheckInBtn")?.addEventListener("click", async () => {
       const todayKey = getTodayKey();
