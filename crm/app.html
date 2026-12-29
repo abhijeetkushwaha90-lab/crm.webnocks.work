@@ -8,20 +8,17 @@
 </head>
 <body class="app-body">
   <div class="app-shell">
+    <div id="sidebarBackdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
     <aside id="sidebar" class="sidebar" aria-label="Primary Navigation">
-      <div class="sidebar-top">
+      <div class="sidebar-top sidebar-header">
         <div class="brand-mark">
-          <svg width="34" height="34" viewBox="0 0 36 36" fill="none" aria-hidden="true">
-            <defs>
-              <linearGradient id="wnAppGrad" x1="0" y1="0" x2="36" y2="36" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stop-color="#38bdf8" />
-                <stop offset="100%" stop-color="#2dd4bf" />
-              </linearGradient>
-            </defs>
-            <rect x="2" y="2" width="32" height="32" rx="10" fill="rgba(7,13,26,0.9)" stroke="url(#wnAppGrad)" stroke-width="2" />
-            <path d="M8.5 11L12.2 25L18 15.5L23.8 25L27.5 11" stroke="url(#wnAppGrad)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" />
-          </svg>
-          <div>
+          <div class="w-logo" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 36 36" fill="none">
+              <path d="M6.5 10.5L11.2 25.5L18 15L24.8 25.5L29.5 10.5" stroke="#041018" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </div>
+          <div class="brand-copy">
             <div class="brand-title">Webnocks</div>
             <div class="brand-subtitle">CRM Suite</div>
           </div>
@@ -29,7 +26,7 @@
         <button type="button" id="closeSidebarBtn" class="icon-btn mobile-only" aria-label="Close menu">✕</button>
       </div>
 
-      <nav id="navMenu" class="nav-menu">
+      <nav id="navMenu" class="nav-menu sidebar-nav">
         <button type="button" class="nav-item active" data-route="dashboard">Dashboard</button>
         <button type="button" class="nav-item" data-route="leads">Leads</button>
         <button type="button" class="nav-item" data-route="projects">Projects</button>
@@ -46,27 +43,30 @@
       </nav>
 
       <div class="sidebar-footer">
-        <div id="userBadge" class="user-badge">
-          <div id="userName" class="user-name">Loading...</div>
-          <div id="userRole" class="user-role">role</div>
+        <div id="userBadge" class="user-badge user-profile">
+          <div id="userAvatar" class="avatar" aria-hidden="true">W</div>
+          <div class="user-meta">
+            <div id="userName" class="user-name">Loading...</div>
+            <div id="userRole" class="user-role">role</div>
+          </div>
         </div>
-        <button type="button" id="signOutBtn" class="btn-ghost w-full">Sign Out</button>
+        <button type="button" id="signOutBtn" class="btn btn-ghost w-full">Sign Out</button>
       </div>
     </aside>
 
-    <div class="main-area">
-      <header class="topbar glass-card">
+    <div class="main-area main-wrapper">
+      <header class="topbar">
         <div class="topbar-left">
           <button type="button" id="openSidebarBtn" class="icon-btn mobile-only" aria-label="Open menu">☰</button>
-          <div>
+          <div class="topbar-headings">
             <h1 id="pageTitle" class="page-title">Dashboard</h1>
             <p id="pageSubtitle" class="page-subtitle">Role-based workspace overview</p>
           </div>
         </div>
-        <div id="topbarActions" class="topbar-actions"></div>
+        <div id="topbarActions" class="topbar-actions topbar-right"></div>
       </header>
 
-      <main id="viewContainer" class="view-container">
+      <main id="viewContainer" class="view-container page-content">
         <section class="glass-card p-24">
           <p class="muted-text">Initializing secure workspace...</p>
         </section>
