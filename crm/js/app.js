@@ -7,11 +7,11 @@ const ROUTE_META = {
   projects: { title: "Projects", subtitle: "Client delivery, milestones, and tasks" },
   employees: { title: "Team", subtitle: "Profiles, departments, and reporting lines" },
   attendance: { title: "Attendance", subtitle: "Check-in/out, logs, and corrections" },
-  leaves: { title: "Leaves", subtitle: "Balances, requests, and approvals" },
+  leaves: { title: "Leaves", subtitle: "Balances, 2027 holidays, requests, and approvals" },
   salary: { title: "Salary & Payslips", subtitle: "Compensation records and slips" },
   invoices: { title: "Proposals & Invoices", subtitle: "Quotes, billing, and payment status" },
   performance: { title: "Performance", subtitle: "Targets, KPIs, and EOD reports" },
-  helpdesk: { title: "Helpdesk", subtitle: "Support tickets and resolutions" },
+  helpdesk: { title: "Helpdesk", subtitle: "Corporate tickets, replies, and resolutions" },
   announcements: { title: "Announcements", subtitle: "Company updates and alerts" },
   reports: { title: "Reports", subtitle: "Exports and executive summaries" },
   admin: { title: "Admin Control", subtitle: "Approvals, invite codes, logs, and backups" }
@@ -63,6 +63,14 @@ const MODULE_LOADERS = {
 
 let currentSession = null;
 
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
 function setSidebarOpen(open) {
   const sidebar = document.getElementById("sidebar");
   sidebar?.classList.toggle("open", open);
@@ -72,23 +80,23 @@ function applyRoleNavigation(role) {
   const allowed = new Set(ROLE_ALLOWED_ROUTES[role] || ["dashboard"]);
   document.querySelectorAll(".nav-item").forEach((btn) => {
     const route = btn.dataset.route;
-    const isAllowed = allowed.has(route);
-    btn.classList.toggle("hidden", !isAllowed);
+    btn.classList.toggle("hidden", !allowed.has(route));
   });
 }
 
-function renderFallbackModule(route, profile) {
+function renderFallbackModule(route, profile, message = "") {
   const container = document.getElementById("viewContainer");
   if (!container) return;
   const meta = ROUTE_META[route] || ROUTE_META.dashboard;
 
   container.innerHTML = `
     <section class="glass-card p-24">
-      <h2>${meta.title}</h2>
-      <p class="muted-text">
-        Module <code>crm/js/${route}.js</code> is not committed yet.
-        Signed in as <strong>${profile.fullName || profile.email}</strong> (${profile.role}).
+      <h2>${escapeHtml(meta.title)}</h2>
+      <p class="muted-text mt-8">
+        Module <code>crm/js/${escapeHtml(route)}.js</code> is unavailable.
+        Signed in as <strong>${escapeHtml(profile.fullName || profile.email)}</strong> (${escapeHtml(profile.role)}).
       </p>
+      ${message ? `<p class="text-danger small-text mt-8">${escapeHtml(message)}</p>` : ""}
     </section>
   `;
 }
@@ -99,19 +107,26 @@ async function navigateTo(route) {
   const allowed = ROLE_ALLOWED_ROUTES[profile.role] || ["dashboard"];
   const safeRoute = allowed.includes(route) ? route : "dashboard";
 
-  window.location.hash = `#${safeRoute}`;
+  if (window.location.hash !== `#${safeRoute}`) {
+    window.location.hash = `#${safeRoute}`;
+  }
 
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.route === safeRoute);
   });
 
   const meta = ROUTE_META[safeRoute];
-  document.getElementById("pageTitle").textContent = meta.title;
-  document.getElementById("pageSubtitle").textContent = meta.subtitle;
-  document.getElementById("topbarActions").innerHTML = "";
-
+  const pageTitleEl = document.getElementById("pageTitle");
+  const pageSubtitleEl = document.getElementById("pageSubtitle");
+  const actionsEl = document.getElementById("topbarActions");
   const container = document.getElementById("viewContainer");
-  container.innerHTML = `<section class="glass-card p-24"><p class="muted-text">Loading ${meta.title}...</p></section>`;
+
+  if (pageTitleEl) pageTitleEl.textContent = meta.title;
+  if (pageSubtitleEl) pageSubtitleEl.textContent = meta.subtitle;
+  if (actionsEl) actionsEl.innerHTML = "";
+  if (container) {
+    container.innerHTML = `<section class="glass-card p-24"><p class="muted-text">Loading ${escapeHtml(meta.title)}...</p></section>`;
+  }
 
   const loader = MODULE_LOADERS[safeRoute];
   if (!loader) {
@@ -122,13 +137,13 @@ async function navigateTo(route) {
   try {
     const mod = await loader();
     if (typeof mod.render === "function") {
-      await mod.render({ container, actionsEl: document.getElementById("topbarActions"), user, profile, navigateTo });
+      await mod.render({ container, actionsEl, user, profile, navigateTo });
     } else {
-      renderFallbackModule(safeRoute, profile);
+      renderFallbackModule(safeRoute, profile, "Missing render() export.");
     }
   } catch (err) {
-    console.warn(`Module ${safeRoute} unavailable:`, err?.message || err);
-    renderFallbackModule(safeRoute, profile);
+    console.warn(`Module ${safeRoute} failed to load:`, err?.message || err);
+    renderFallbackModule(safeRoute, profile, err?.message || "Import error.");
   }
 
   setSidebarOpen(false);
@@ -163,8 +178,10 @@ requireAuthenticatedSession((session) => {
   currentSession = session;
   const { profile } = session;
 
-  document.getElementById("userName").textContent = profile.fullName || profile.email;
-  document.getElementById("userRole").textContent = (profile.role || "employee").toUpperCase();
+  const userNameEl = document.getElementById("userName");
+  const userRoleEl = document.getElementById("userRole");
+  if (userNameEl) userNameEl.textContent = profile.fullName || profile.email;
+  if (userRoleEl) userRoleEl.textContent = (profile.role || "employee").toUpperCase();
 
   applyRoleNavigation(profile.role);
 
