@@ -3,6 +3,7 @@ import { requireAuthenticatedSession, signOutUser, logActivity } from "./auth.js
 
 const ROUTE_META = {
   dashboard: { title: "Dashboard", subtitle: "Role-based workspace overview" },
+  profile: { title: "Profile", subtitle: "Personal info, password reset, and work details" },
   leads: { title: "Leads", subtitle: "Pipeline, assignments, and follow-ups" },
   projects: { title: "Projects", subtitle: "Client delivery, milestones, and tasks" },
   employees: { title: "Team", subtitle: "Profiles, departments, and reporting lines" },
@@ -21,6 +22,7 @@ const ROLE_ALLOWED_ROUTES = {
   admin: Object.keys(ROUTE_META),
   management: [
     "dashboard",
+    "profile",
     "leads",
     "projects",
     "employees",
@@ -35,6 +37,7 @@ const ROLE_ALLOWED_ROUTES = {
   ],
   employee: [
     "dashboard",
+    "profile",
     "leads",
     "projects",
     "attendance",
@@ -48,6 +51,7 @@ const ROLE_ALLOWED_ROUTES = {
 
 const MODULE_LOADERS = {
   dashboard: () => import("./dashboard.js"),
+  profile: () => import("./profile.js"),
   admin: () => import("./admin.js"),
   leads: () => import("./leads.js"),
   employees: () => import("./employees.js"),
@@ -178,6 +182,14 @@ function bindShellEvents() {
     if (!btn || btn.classList.contains("hidden")) return;
     navigateTo(btn.dataset.route);
   });
+
+  const userCard =
+    document.getElementById("userCard") ||
+    document.getElementById("userName")?.closest(".sidebar-footer, .user-card, [data-user-card]");
+  if (userCard) {
+    userCard.style.cursor = "pointer";
+    userCard.addEventListener("click", () => navigateTo("profile"));
+  }
 
   document.getElementById("openSidebarBtn")?.addEventListener("click", () => setSidebarOpen(true));
   document.getElementById("closeSidebarBtn")?.addEventListener("click", () => setSidebarOpen(false));
