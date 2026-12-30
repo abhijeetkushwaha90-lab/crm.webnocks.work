@@ -182,26 +182,50 @@ export async function render({ container, actionsEl, user, profile }) {
           ? `
             <section class="glass-card p-24 mt-20">
               <div class="section-header">
-                <h3>Create New Project (Client Details)</h3>
+                <div>
+                  <h3 style="margin:0;">Create New Project</h3>
+                  <p class="muted-text small-text" style="margin:4px 0 0;">
+                    Step 1: Client details • Step 2: Assign internal employees
+                  </p>
+                </div>
                 <select id="projAssigneeFilter" class="input-field input-sm" style="width:auto;" aria-label="Filter by Employee">
                   <option value="ALL">All Employees</option>
                   ${assigneeFilterOptions}
                 </select>
               </div>
-              <form id="createProjectForm" class="lead-form-grid mt-12">
-                <input name="name" class="input-field" placeholder="Project Name" required />
-                <input name="clientName" class="input-field" placeholder="Client Name" required />
-                <input name="clientContact" class="input-field" placeholder="Client Contact / Email (optional)" />
-                <input name="budget" type="number" min="0" step="100" class="input-field" placeholder="Budget (USD)" />
-                <input name="deadline" type="date" class="input-field" />
-                <select name="status" class="input-field">
-                  ${PROJECT_STATUSES.map((s) => `<option value="${s}">${s}</option>`).join("")}
-                </select>
-                <select name="teamMembers" class="input-field" multiple size="2" title="Select team members">
-                  ${employeeOptions}
-                </select>
-                <input name="summary" class="input-field span-2" placeholder="Client deliverables / Scope summary" />
-                <button type="submit" class="btn-primary">Create Project</button>
+              <form id="createProjectForm" class="mt-16" style="display:grid;gap:14px;">
+                <div style="padding:14px;border:1px solid #99f6e4;background:#f0fdfa;border-radius:12px;">
+                  <div style="font-weight:700;color:#0f766e;margin-bottom:10px;">
+                    1. Client Details (ग्राहक के लिए)
+                  </div>
+                  <div class="lead-form-grid">
+                    <input name="name" class="input-field" placeholder="Project Name" required />
+                    <input name="clientName" class="input-field" placeholder="Client Name" required />
+                    <input name="clientContact" class="input-field" placeholder="Client Contact / Email (optional)" />
+                    <input name="budget" type="number" min="0" step="100" class="input-field" placeholder="Budget (USD)" />
+                    <input name="deadline" type="date" class="input-field" />
+                    <select name="status" class="input-field">
+                      ${PROJECT_STATUSES.map((s) => `<option value="${s}">${s}</option>`).join("")}
+                    </select>
+                    <input name="summary" class="input-field span-2" placeholder="Client deliverables / Scope summary" />
+                  </div>
+                </div>
+
+                <div style="padding:14px;border:1px solid #cbd5e1;background:#f8fafc;border-radius:12px;">
+                  <div style="font-weight:700;color:#1e293b;margin-bottom:6px;">
+                    2. Internal Employee Assignment (कर्मचारियों के लिए — Client को नहीं दिखेगा)
+                  </div>
+                  <div class="muted-text small-text" style="margin-bottom:8px;">
+                    Select team members who will execute tasks inside this project:
+                  </div>
+                  <select name="teamMembers" class="input-field" multiple size="3" title="Select internal employees">
+                    ${employeeOptions}
+                  </select>
+                </div>
+
+                <div>
+                  <button type="submit" class="btn-primary">Create Project</button>
+                </div>
               </form>
             </section>
           `
@@ -220,7 +244,8 @@ export async function render({ container, actionsEl, user, profile }) {
                 });
                 const notes = Array.isArray(proj.projectNotes) ? proj.projectNotes : [];
                 const progress = calcCombinedProgress(milestones, projTasks);
-                const teamLabels = (proj.teamUids || [])
+                const teamList = Array.isArray(proj.teamUids) ? proj.teamUids : [];
+                const teamLabels = teamList
                   .map((uid) => latestUserMap.get(uid) || uid)
                   .join(", ");
 
@@ -232,16 +257,22 @@ export async function render({ container, actionsEl, user, profile }) {
                         <div class="muted-text small-text">Due: ${escapeHtml(formatDateSafe(proj.deadline))} • Budget: $${Number(proj.budget || 0).toLocaleString("en-US")}</div>
                       </div>
                       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                        <span class="badge">Client: ${escapeHtml(proj.clientName || "-")}</span>
+                        <span class="badge">Team: ${teamList.length}</span>
                         <span class="badge status-${escapeHtml(proj.status || "planning")}">${escapeHtml(proj.status || "planning")}</span>
                         ${isAdmin ? `<button type="button" class="btn-ghost btn-sm proj-delete-btn">Delete</button>` : ""}
                       </div>
                     </div>
 
                     <div class="mt-12" style="padding:12px 14px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:10px;">
-                      <div style="font-weight:700;color:#0f766e;">Client: ${escapeHtml(proj.clientName || "-")}</div>
+                      <div style="font-weight:700;color:#0f766e;">Client Details: ${escapeHtml(proj.clientName || "-")}</div>
                       ${proj.clientContact ? `<div class="muted-text small-text">Contact: ${escapeHtml(proj.clientContact)}</div>` : ""}
                       <div class="small-text mt-4">${escapeHtml(proj.summary || "No client scope notes.")}</div>
-                      <div class="muted-text small-text mt-4">Team: ${escapeHtml(teamLabels || "Unassigned")}</div>
+                    </div>
+
+                    <div class="mt-10" style="padding:10px 14px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;">
+                      <div style="font-weight:700;color:#1e293b;">Internal Team (Employees)</div>
+                      <div class="muted-text small-text mt-4">${escapeHtml(teamLabels || "Unassigned")}</div>
                     </div>
 
                     <div class="progress-row mt-12">
