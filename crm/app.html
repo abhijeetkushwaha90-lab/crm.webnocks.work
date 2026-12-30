@@ -6,7 +6,7 @@
   <title>Webnocks CRM — Workspace</title>
   <link rel="stylesheet" href="./style.css" />
 </head>
-<body class="app-body">
+<body class="app-body" data-workspace="webnocks-crm">
   <div class="app-shell">
     <div id="sidebarBackdrop" class="sidebar-backdrop" aria-hidden="true"></div>
 
@@ -26,56 +26,56 @@
         <button type="button" id="closeSidebarBtn" class="icon-btn mobile-only" aria-label="Close menu">✕</button>
       </div>
 
-      <nav id="navMenu" class="nav-menu sidebar-nav">
-        <button type="button" class="nav-item active" data-route="dashboard">
+      <nav id="navMenu" class="nav-menu sidebar-nav" data-role-visibility="enabled">
+        <button type="button" class="nav-item active" data-route="dashboard" data-roles="admin,management,employee" aria-current="page">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></svg>
           <span>Dashboard</span>
         </button>
-        <button type="button" class="nav-item" data-route="leads">
+        <button type="button" class="nav-item" data-route="leads" data-roles="admin,management,employee">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 17l6-6 4 4 8-8"/><path d="M17 7h4v4"/></svg>
           <span>Leads</span>
         </button>
-        <button type="button" class="nav-item" data-route="projects">
+        <button type="button" class="nav-item" data-route="projects" data-roles="admin,management,employee">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
           <span>Projects</span>
         </button>
-        <button type="button" class="nav-item" data-route="employees">
+        <button type="button" class="nav-item" data-route="employees" data-roles="admin,management,employee">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
           <span>Team</span>
         </button>
-        <button type="button" class="nav-item" data-route="attendance">
+        <button type="button" class="nav-item" data-route="attendance" data-roles="admin,management,employee">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
           <span>Attendance</span>
         </button>
-        <button type="button" class="nav-item" data-route="leaves">
+        <button type="button" class="nav-item" data-route="leaves" data-roles="admin,management,employee">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
           <span>Leaves</span>
         </button>
-        <button type="button" class="nav-item" data-route="salary">
+        <button type="button" class="nav-item" data-route="salary" data-roles="admin,management,employee">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg>
           <span>Salary &amp; Payslips</span>
         </button>
-        <button type="button" class="nav-item" data-route="invoices">
+        <button type="button" class="nav-item" data-route="invoices" data-roles="admin,management,employee">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
           <span>Proposals &amp; Invoices</span>
         </button>
-        <button type="button" class="nav-item" data-route="performance">
+        <button type="button" class="nav-item" data-route="performance" data-roles="admin,management,employee">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20V10M18 20V4M6 20v-6"/></svg>
           <span>Performance</span>
         </button>
-        <button type="button" class="nav-item" data-route="helpdesk">
+        <button type="button" class="nav-item" data-route="helpdesk" data-roles="admin,management,employee">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="2" y="13" width="4" height="6" rx="1.5"/><rect x="18" y="13" width="4" height="6" rx="1.5"/></svg>
           <span>Helpdesk</span>
         </button>
-        <button type="button" class="nav-item" data-route="announcements">
+        <button type="button" class="nav-item" data-route="announcements" data-roles="admin,management,employee">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11l14-5v12L3 13v-2z"/><path d="M17 9a4 4 0 0 1 0 6"/></svg>
           <span>Announcements</span>
         </button>
-        <button type="button" class="nav-item" data-route="reports">
+        <button type="button" class="nav-item staff-only" data-route="reports" data-roles="admin,management">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/><path d="M22 12A10 10 0 0 0 12 2v10z"/></svg>
           <span>Reports</span>
         </button>
-        <button type="button" class="nav-item admin-only hidden" data-route="admin">
+        <button type="button" class="nav-item admin-only hidden" data-route="admin" data-roles="admin">
           <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l7 4v5c0 5-3.5 8.5-7 9-3.5-.5-7-4-7-9V7l7-4z"/></svg>
           <span>Admin Control</span>
         </button>
@@ -105,7 +105,7 @@
         <div id="topbarActions" class="topbar-actions topbar-right"></div>
       </header>
 
-      <main id="viewContainer" class="view-container page-content">
+      <main id="viewContainer" class="view-container page-content" aria-live="polite">
         <section class="glass-card p-24">
           <p class="muted-text">Initializing secure workspace...</p>
         </section>
