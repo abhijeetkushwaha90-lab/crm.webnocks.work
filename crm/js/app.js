@@ -1,4 +1,4 @@
-// Application shell, role-based navigation, and module router for Webnocks CRM
+// Application shell, role-based navigation, live profile sync, and module router for Webnocks CRM
 import { requireAuthenticatedSession, signOutUser, logActivity } from "./auth.js";
 
 const ROUTE_META = {
@@ -6,6 +6,7 @@ const ROUTE_META = {
   profile: { title: "Profile", subtitle: "Personal info, password reset, and work details" },
   leads: { title: "Leads", subtitle: "Pipeline, assignments, and follow-ups" },
   projects: { title: "Projects", subtitle: "Client delivery, milestones, and tasks" },
+  "daily-tasks": { title: "Daily Tasks", subtitle: "Daily employee assignments, start, and completion" },
   employees: { title: "Team", subtitle: "Profiles, departments, and reporting lines" },
   attendance: { title: "Attendance", subtitle: "Check-in/out, logs, and corrections" },
   leaves: { title: "Leaves", subtitle: "Balances, 2027 holidays, requests, and approvals" },
@@ -25,6 +26,7 @@ const ROLE_ALLOWED_ROUTES = {
     "profile",
     "leads",
     "projects",
+    "daily-tasks",
     "employees",
     "attendance",
     "leaves",
@@ -40,6 +42,7 @@ const ROLE_ALLOWED_ROUTES = {
     "profile",
     "leads",
     "projects",
+    "daily-tasks",
     "attendance",
     "leaves",
     "salary",
@@ -54,10 +57,11 @@ const MODULE_LOADERS = {
   profile: () => import("./profile.js"),
   admin: () => import("./admin.js"),
   leads: () => import("./leads.js"),
+  projects: () => import("./projects.js"),
+  "daily-tasks": () => import("./dailyTasks.js"),
   employees: () => import("./employees.js"),
   attendance: () => import("./attendance.js"),
   leaves: () => import("./leaves.js"),
-  projects: () => import("./projects.js"),
   salary: () => import("./salary.js"),
   invoices: () => import("./invoices.js"),
   performance: () => import("./performance.js"),
@@ -81,6 +85,36 @@ function escapeHtml(value) {
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;");
+}
+
+function isSafePhotoSrc(src) {
+  const clean = String(src || "").trim();
+  return (
+    clean.startsWith("https://") ||
+    clean.startsWith("http://") ||
+    clean.startsWith("data:image/jpeg;base64,") ||
+    clean.startsWith("data:image/png;base64,") ||
+    clean.startsWith("data:image/webp;base64,")
+  );
+}
+
+function applyUserCard(profile, role) {
+  const displayName = profile?.fullName || profile?.email || "User";
+  const photoUrl = profile?.photoURL || profile?.photoUrl || "";
+  const userNameEl = document.getElementById("userName");
+  const userRoleEl = document.getElementById("userRole");
+  const userAvatarEl = document.getElementById("userAvatar");
+
+  if (userNameEl) userNameEl.textContent = displayName;
+  if (userRoleEl) userRoleEl.textContent = normalizeRole(role || profile?.role).toUpperCase();
+
+  if (userAvatarEl) {
+    if (isSafePhotoSrc(photoUrl)) {
+      userAvatarEl.innerHTML = `<img src="${escapeHtml(photoUrl)}" alt="${escapeHtml(displayName)}" style="width:100%;height:100%;object-fit:cover;border-radius:inherit;" />`;
+    } else {
+      userAvatarEl.textContent = displayName.charAt(0).toUpperCase() || "W";
+    }
+  }
 }
 
 function setSidebarOpen(open) {
@@ -214,6 +248,17 @@ function bindShellEvents() {
     await signOutUser(true);
   });
 
+  window.addEventListener("webnocks:profile-updated", (e) => {
+    if (!currentSession) return;
+    const detail = e?.detail || {};
+    currentSession.profile = {
+      ...currentSession.profile,
+      ...(detail.fullName !== undefined ? { fullName: detail.fullName } : {}),
+      ...(detail.photoURL !== undefined ? { photoURL: detail.photoURL } : {})
+    };
+    applyUserCard(currentSession.profile, currentSession.profile.role);
+  });
+
   window.addEventListener("hashchange", () => {
     const route = window.location.hash.replace(/^#/, "") || "dashboard";
     navigateTo(route);
@@ -227,15 +272,7 @@ requireAuthenticatedSession((session) => {
   const { profile } = session;
   const role = normalizeRole(profile.role);
 
-  const displayName = profile.fullName || profile.email || "User";
-  const userNameEl = document.getElementById("userName");
-  const userRoleEl = document.getElementById("userRole");
-  const userAvatarEl = document.getElementById("userAvatar");
-
-  if (userNameEl) userNameEl.textContent = displayName;
-  if (userRoleEl) userRoleEl.textContent = role.toUpperCase();
-  if (userAvatarEl) userAvatarEl.textContent = displayName.charAt(0).toUpperCase() || "W";
-
+  applyUserCard(profile, role);
   applyRoleNavigation(role);
 
   const initialRoute = window.location.hash.replace(/^#/, "") || "dashboard";
