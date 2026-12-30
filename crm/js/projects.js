@@ -1,4 +1,4 @@
-// Projects, milestones, employee task assignment, and team delivery module for Webnocks CRM
+// Projects, client details, employee task assignment, and live project notes module for Webnocks CRM
 import { db } from "./firebase-config.js";
 import { logActivity } from "./auth.js";
 import {
@@ -82,7 +82,7 @@ export async function render({ container, actionsEl, user, profile }) {
   const loadProjects = async () => {
     container.innerHTML = `
       <section class="glass-card p-24">
-        <p class="muted-text">Loading projects &amp; assigned tasks...</p>
+        <p class="muted-text">Loading projects, client details &amp; assigned tasks...</p>
       </section>
     `;
 
@@ -168,7 +168,7 @@ export async function render({ container, actionsEl, user, profile }) {
         <article class="glass-card stat-card">
           <div class="stat-label">Pipeline Budget</div>
           <div class="stat-value">$${totalBudget.toLocaleString("en-US")}</div>
-          <div class="stat-meta">${isStaff ? "All assigned client work" : "Your team projects"}</div>
+          <div class="stat-meta">${isStaff ? "All client projects" : "Your team projects"}</div>
         </article>
         <article class="glass-card stat-card">
           <div class="stat-label">${isStaff ? "Assigned Tasks" : "My Open Tasks"}</div>
@@ -182,7 +182,7 @@ export async function render({ container, actionsEl, user, profile }) {
           ? `
             <section class="glass-card p-24 mt-20">
               <div class="section-header">
-                <h3>Create New Project</h3>
+                <h3>Create New Project (Client Details)</h3>
                 <select id="projAssigneeFilter" class="input-field input-sm" style="width:auto;" aria-label="Filter by Employee">
                   <option value="ALL">All Employees</option>
                   ${assigneeFilterOptions}
@@ -191,6 +191,7 @@ export async function render({ container, actionsEl, user, profile }) {
               <form id="createProjectForm" class="lead-form-grid mt-12">
                 <input name="name" class="input-field" placeholder="Project Name" required />
                 <input name="clientName" class="input-field" placeholder="Client Name" required />
+                <input name="clientContact" class="input-field" placeholder="Client Contact / Email (optional)" />
                 <input name="budget" type="number" min="0" step="100" class="input-field" placeholder="Budget (USD)" />
                 <input name="deadline" type="date" class="input-field" />
                 <select name="status" class="input-field">
@@ -199,7 +200,7 @@ export async function render({ container, actionsEl, user, profile }) {
                 <select name="teamMembers" class="input-field" multiple size="2" title="Select team members">
                   ${employeeOptions}
                 </select>
-                <input name="summary" class="input-field span-2" placeholder="Deliverables / Scope summary" />
+                <input name="summary" class="input-field span-2" placeholder="Client deliverables / Scope summary" />
                 <button type="submit" class="btn-primary">Create Project</button>
               </form>
             </section>
@@ -217,6 +218,7 @@ export async function render({ container, actionsEl, user, profile }) {
                   if (t.projectId !== proj.id) return false;
                   return isStaff ? true : t.assignedToUid === user.uid;
                 });
+                const notes = Array.isArray(proj.projectNotes) ? proj.projectNotes : [];
                 const progress = calcCombinedProgress(milestones, projTasks);
                 const teamLabels = (proj.teamUids || [])
                   .map((uid) => latestUserMap.get(uid) || uid)
@@ -227,7 +229,7 @@ export async function render({ container, actionsEl, user, profile }) {
                     <div class="section-header">
                       <div>
                         <h3>${escapeHtml(proj.name || "Untitled Project")}</h3>
-                        <div class="muted-text small-text">Client: ${escapeHtml(proj.clientName || "-")} • Due: ${escapeHtml(formatDateSafe(proj.deadline))}</div>
+                        <div class="muted-text small-text">Due: ${escapeHtml(formatDateSafe(proj.deadline))} • Budget: $${Number(proj.budget || 0).toLocaleString("en-US")}</div>
                       </div>
                       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                         <span class="badge status-${escapeHtml(proj.status || "planning")}">${escapeHtml(proj.status || "planning")}</span>
@@ -235,8 +237,12 @@ export async function render({ container, actionsEl, user, profile }) {
                       </div>
                     </div>
 
-                    <p class="mt-12 small-text">${escapeHtml(proj.summary || "No scope notes.")}</p>
-                    <div class="muted-text small-text mt-8">Team: ${escapeHtml(teamLabels || "Unassigned")} • Budget: $${Number(proj.budget || 0).toLocaleString("en-US")}</div>
+                    <div class="mt-12" style="padding:12px 14px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:10px;">
+                      <div style="font-weight:700;color:#0f766e;">Client: ${escapeHtml(proj.clientName || "-")}</div>
+                      ${proj.clientContact ? `<div class="muted-text small-text">Contact: ${escapeHtml(proj.clientContact)}</div>` : ""}
+                      <div class="small-text mt-4">${escapeHtml(proj.summary || "No client scope notes.")}</div>
+                      <div class="muted-text small-text mt-4">Team: ${escapeHtml(teamLabels || "Unassigned")}</div>
+                    </div>
 
                     <div class="progress-row mt-12">
                       <div class="progress-bar"><span style="width:${progress}%"></span></div>
@@ -244,12 +250,12 @@ export async function render({ container, actionsEl, user, profile }) {
                     </div>
 
                     <div class="mt-16">
-                      <h4 style="margin:0 0 8px;">Assigned Employee Tasks (${projTasks.length})</h4>
+                      <h4 style="margin:0 0 8px;">Team Tasks (${projTasks.length})</h4>
                       ${
                         isStaff
                           ? `
                             <form class="proj-assign-task-form" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px;padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:10px;">
-                              <input name="title" class="input-field input-sm" placeholder="Task title..." required />
+                              <input name="title" class="input-field input-sm" placeholder="Task Name (e.g. UI Design)" required />
                               <select name="assignedToUid" class="input-field input-sm" required>
                                 <option value="">Assign employee...</option>
                                 ${employeeOptions}
@@ -260,8 +266,8 @@ export async function render({ container, actionsEl, user, profile }) {
                                 <option value="urgent">Urgent</option>
                               </select>
                               <input name="dueDate" type="date" class="input-field input-sm" value="${escapeHtml(proj.deadline || "")}" />
-                              <input name="details" class="input-field input-sm" placeholder="Details / drive link / brief" style="grid-column:span 2;" />
-                              <button type="submit" class="btn-primary btn-sm">+ Assign</button>
+                              <input name="details" class="input-field input-sm" placeholder="Initial brief / link (optional)" style="grid-column:span 2;" />
+                              <button type="submit" class="btn-primary btn-sm">+ Give Task</button>
                             </form>
                           `
                           : ""
@@ -270,7 +276,7 @@ export async function render({ container, actionsEl, user, profile }) {
                         <table class="data-table">
                           <thead>
                             <tr>
-                              <th>Task &amp; Details</th>
+                              <th>Task Name &amp; Details</th>
                               <th>Employee</th>
                               <th>Priority</th>
                               <th>Due</th>
@@ -280,7 +286,7 @@ export async function render({ container, actionsEl, user, profile }) {
                           <tbody>
                             ${
                               projTasks.length === 0
-                                ? `<tr><td colspan="5" class="muted-text">No tasks assigned in this project yet.</td></tr>`
+                                ? `<tr><td colspan="5" class="muted-text">No tasks given yet.</td></tr>`
                                 : projTasks.map((t) => `
                                     <tr data-task-id="${escapeHtml(t.id)}">
                                       <td>
@@ -298,7 +304,7 @@ export async function render({ container, actionsEl, user, profile }) {
                                             <option value="in_progress" ${t.status === "in_progress" ? "selected" : ""}>in_progress</option>
                                             <option value="done" ${t.status === "done" ? "selected" : ""}>done</option>
                                           </select>
-                                          <input class="input-field input-sm task-note-input" placeholder="Note..." value="${escapeHtml(t.lastNote || "")}" style="width:120px;" />
+                                          <input class="input-field input-sm task-note-input" placeholder="Add detail / note..." value="${escapeHtml(t.lastNote || "")}" style="width:130px;" />
                                           <button type="button" class="btn-ghost btn-sm task-save-btn">Save</button>
                                           ${isStaff ? `<button type="button" class="btn-ghost btn-sm task-delete-btn">✕</button>` : ""}
                                         </div>
@@ -309,6 +315,27 @@ export async function render({ container, actionsEl, user, profile }) {
                           </tbody>
                         </table>
                       </div>
+                    </div>
+
+                    <div class="mt-16" style="padding:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;">
+                      <h4 style="margin:0 0 8px;">Project Details &amp; Updates (${notes.length})</h4>
+                      <ul class="task-list" style="margin:0 0 10px;">
+                        ${
+                          notes.length === 0
+                            ? `<li class="muted-text small-text">No project updates added yet.</li>`
+                            : notes.slice(-6).reverse().map((n) => `
+                                <li class="small-text">
+                                  <strong>${escapeHtml(n.authorName || "Member")}:</strong> ${escapeHtml(n.text || "")}
+                                  ${n.link ? ` · <a href="${escapeHtml(n.link)}" target="_blank" rel="noopener">Link</a>` : ""}
+                                </li>
+                              `).join("")
+                        }
+                      </ul>
+                      <form class="inline-form proj-add-note-form" style="gap:8px;flex-wrap:wrap;">
+                        <input name="noteText" class="input-field input-sm" placeholder="Add project detail / feedback / update..." required style="flex:1;min-width:200px;" />
+                        <input name="noteLink" class="input-field input-sm" placeholder="Drive / Doc link (optional)" style="width:180px;" />
+                        <button type="submit" class="btn-ghost btn-sm">Add Detail</button>
+                      </form>
                     </div>
 
                     <ul class="task-list mt-16">
@@ -327,7 +354,7 @@ export async function render({ container, actionsEl, user, profile }) {
                     </ul>
 
                     <form class="inline-form mt-12 proj-add-task-form">
-                      <input name="taskTitle" class="input-field input-sm" placeholder="Add milestone / task..." required />
+                      <input name="taskTitle" class="input-field input-sm" placeholder="Add milestone..." required />
                       <button type="submit" class="btn-ghost btn-sm">Add</button>
                     </form>
 
@@ -369,12 +396,14 @@ export async function render({ container, actionsEl, user, profile }) {
         const ref = await addDoc(collection(db, "projects"), {
           name: String(fd.get("name") || "").trim(),
           clientName: String(fd.get("clientName") || "").trim(),
+          clientContact: String(fd.get("clientContact") || "").trim(),
           budget: Math.max(0, Number(fd.get("budget") || 0)),
           deadline: String(fd.get("deadline") || ""),
           status: String(fd.get("status") || "planning"),
           summary: String(fd.get("summary") || "").trim(),
           teamUids,
           tasks: [],
+          projectNotes: [],
           progress: 0,
           createdBy: user.uid,
           createdAt: serverTimestamp(),
@@ -438,9 +467,46 @@ export async function render({ container, actionsEl, user, profile }) {
           });
           await logActivity(user.uid, "project.task_assign", "projectTask", ref.id, { projectId: projId, assignedToUid });
           await loadProjects();
-          showNotice("Task assigned to employee.");
+          showNotice("Task given to employee.");
         } catch (err) {
-          showNotice(err?.message || "Failed to assign task.", true);
+          showNotice(err?.message || "Failed to give task.", true);
+        }
+      });
+    });
+
+    container.querySelectorAll(".proj-add-note-form").forEach((form) => {
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const projId = form.closest(".project-card")?.dataset.projId;
+        const proj = allProjects.find((p) => p.id === projId);
+        if (!proj) return;
+
+        const fd = new FormData(form);
+        const text = String(fd.get("noteText") || "").trim();
+        const link = String(fd.get("noteLink") || "").trim();
+        if (!text) return;
+
+        const nextNotes = [
+          ...(Array.isArray(proj.projectNotes) ? proj.projectNotes : []),
+          {
+            text,
+            link,
+            authorUid: user.uid,
+            authorName: profile?.fullName || user.email || "Member",
+            createdAt: new Date().toISOString()
+          }
+        ];
+
+        try {
+          await updateDoc(doc(db, "projects", projId), {
+            projectNotes: nextNotes,
+            updatedAt: serverTimestamp()
+          });
+          await logActivity(user.uid, "project.note_add", "project", projId);
+          await loadProjects();
+          showNotice("Project detail added.");
+        } catch (err) {
+          showNotice(err?.message || "Failed to add detail.", true);
         }
       });
     });
@@ -565,17 +631,18 @@ export async function render({ container, actionsEl, user, profile }) {
     });
     document.getElementById("projRefreshBtn")?.addEventListener("click", loadProjects);
     document.getElementById("projExportCsvBtn")?.addEventListener("click", () => {
-      const headers = ["Project", "Client", "Status", "Budget", "Deadline", "Task", "Assignee", "Priority", "Task Status", "Note"];
+      const headers = ["Project", "Client", "Contact", "Status", "Budget", "Deadline", "Task", "Assignee", "Priority", "Task Status", "Note"];
       const rows = [headers.map(csvCell).join(",")];
       latestProjects.forEach((p) => {
         const pTasks = latestTasks.filter((t) => t.projectId === p.id);
         if (pTasks.length === 0) {
-          rows.push([p.name, p.clientName, p.status, p.budget, p.deadline, "", "", "", "", ""].map(csvCell).join(","));
+          rows.push([p.name, p.clientName, p.clientContact || "", p.status, p.budget, p.deadline, "", "", "", "", ""].map(csvCell).join(","));
         } else {
           pTasks.forEach((t) => {
             rows.push([
               p.name,
               p.clientName,
+              p.clientContact || "",
               p.status,
               p.budget,
               p.deadline,
