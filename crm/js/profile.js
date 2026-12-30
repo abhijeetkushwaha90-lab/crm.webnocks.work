@@ -1,4 +1,4 @@
-// Employee & Admin Profile module with photo URL/upload, live shell sync, password reset, and work details
+// Employee & Admin Profile module with photo URL/upload, live shell sync, emergency contact, skills, docs & password reset
 import { auth, db } from "./firebase-config.js";
 import { logActivity } from "./auth.js";
 import {
@@ -36,6 +36,29 @@ function isSafePhotoSrc(src) {
     clean.startsWith("data:image/png;base64,") ||
     clean.startsWith("data:image/webp;base64,")
   );
+}
+
+function detectBrowserName(userAgent = "") {
+  const ua = String(userAgent || "");
+  if (!ua) return "Unknown";
+  if (ua.includes("Edg/")) return "Edge";
+  if (ua.includes("OPR/") || ua.includes("Opera")) return "Opera";
+  if (ua.includes("Chrome/")) return "Chrome";
+  if (ua.includes("Firefox/")) return "Firefox";
+  if (ua.includes("Safari/") && !ua.includes("Chrome/")) return "Safari";
+  return "Browser";
+}
+
+function formatDateTimeSafe(value) {
+  if (!value) return "-";
+  const dt = typeof value?.toDate === "function" ? value.toDate() : new Date(value);
+  if (Number.isNaN(dt.getTime())) return "-";
+  return dt.toLocaleString("en-US", {
+    month: "short",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit"
+  });
 }
 
 async function fileToCompressedDataUrl(file, maxSize = 240, quality = 0.82) {
@@ -118,7 +141,32 @@ export async function render({ container, actionsEl, user, profile, navigateTo }
   let pfNumber = freshProfile.pfNumber || "";
   let photoUrl = freshProfile.photoURL || freshProfile.photoUrl || user.photoURL || "";
 
+  let emergencyName = freshProfile.emergencyContact?.name || "";
+  let emergencyRelation = freshProfile.emergencyContact?.relation || "";
+  let emergencyPhone = freshProfile.emergencyContact?.phone || "";
+
+  let skillsText = Array.isArray(freshProfile.skills)
+    ? freshProfile.skills.join(", ")
+    : String(freshProfile.skills || "");
+  let languagesText = Array.isArray(freshProfile.languages)
+    ? freshProfile.languages.join(", ")
+    : String(freshProfile.languages || "");
+
+  let docOffer = freshProfile.documents?.offerLetter || "Pending";
+  let docAgreement = freshProfile.documents?.agreement || "Pending";
+  let docBank = freshProfile.documents?.bankDetails || "Pending";
+
+  const sessionMeta = freshProfile.lastSessionMeta || {};
+  const browserName = detectBrowserName(sessionMeta.userAgent);
+  const lastUpdatedText = formatDateTimeSafe(freshProfile.updatedAt);
+  const lastLoginText = formatDateTimeSafe(freshProfile.lastLoginAt);
+
   const draw = () => {
+    const skillChips = skillsText
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
     container.innerHTML = `
       <div id="profNotice" style="display:none;padding:12px 16px;border-radius:12px;border:1px solid #99f6e4;font-size:13px;font-weight:600;margin-bottom:16px;"></div>
 
@@ -157,10 +205,18 @@ export async function render({ container, actionsEl, user, profile, navigateTo }
             <div style="font-weight:700;margin-top:4px;">${escapeHtml(department || "General")} · ${escapeHtml(workMode)}</div>
           </div>
         </div>
+
+        ${
+          skillChips.length
+            ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
+                ${skillChips.map((s) => `<span class="badge" style="background:#f0fdfa;color:#0f766e;border:1px solid #99f6e4;">${escapeHtml(s)}</span>`).join("")}
+               </div>`
+            : ""
+        }
       </section>
 
       <section class="glass-card p-24 mt-20">
-        <h3>Profile Photo &amp; Personal Details</h3>
+        <h3>Profile Photo, Personal, Work &amp; Compliance Details</h3>
         <form id="profileForm" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:14px;">
           <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#334155;">
             Upload Photo (JPG / PNG / WebP)
@@ -224,11 +280,80 @@ export async function render({ container, actionsEl, user, profile, navigateTo }
             <input name="pfNumber" class="input-field" value="${escapeHtml(pfNumber)}" placeholder="Optional" />
           </label>
 
+          <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#334155;">
+            Emergency Contact Name
+            <input name="emergencyName" class="input-field" value="${escapeHtml(emergencyName)}" placeholder="Parent / Spouse" />
+          </label>
+          <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#334155;">
+            Emergency Relation
+            <input name="emergencyRelation" class="input-field" value="${escapeHtml(emergencyRelation)}" placeholder="Father / Spouse" />
+          </label>
+          <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#334155;">
+            Emergency Phone
+            <input name="emergencyPhone" class="input-field" value="${escapeHtml(emergencyPhone)}" placeholder="+91 ..." />
+          </label>
+
+          <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#334155;">
+            Skills (comma separated)
+            <input name="skills" class="input-field" value="${escapeHtml(skillsText)}" placeholder="CRM, Sales, React, Excel" />
+          </label>
+          <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#334155;">
+            Languages
+            <input name="languages" class="input-field" value="${escapeHtml(languagesText)}" placeholder="Hindi, English" />
+          </label>
+
+          <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#334155;">
+            Offer Letter Status
+            <select name="docOffer" class="input-field">
+              <option value="Pending" ${docOffer === "Pending" ? "selected" : ""}>Pending</option>
+              <option value="Uploaded" ${docOffer === "Uploaded" ? "selected" : ""}>Uploaded</option>
+              <option value="Verified" ${docOffer === "Verified" ? "selected" : ""}>Verified</option>
+            </select>
+          </label>
+          <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#334155;">
+            Agreement Status
+            <select name="docAgreement" class="input-field">
+              <option value="Pending" ${docAgreement === "Pending" ? "selected" : ""}>Pending</option>
+              <option value="Uploaded" ${docAgreement === "Uploaded" ? "selected" : ""}>Uploaded</option>
+              <option value="Verified" ${docAgreement === "Verified" ? "selected" : ""}>Verified</option>
+            </select>
+          </label>
+          <label style="display:flex;flex-direction:column;gap:6px;font-size:12px;font-weight:600;color:#334155;">
+            Bank Details Status
+            <select name="docBank" class="input-field">
+              <option value="Pending" ${docBank === "Pending" ? "selected" : ""}>Pending</option>
+              <option value="Uploaded" ${docBank === "Uploaded" ? "selected" : ""}>Uploaded</option>
+              <option value="Verified" ${docBank === "Verified" ? "selected" : ""}>Verified</option>
+            </select>
+          </label>
+
           <div style="grid-column:1 / -1;display:flex;gap:10px;flex-wrap:wrap;margin-top:4px;">
             <button type="submit" class="btn-primary">Save Profile</button>
             <button type="button" id="profSendResetInlineBtn" class="btn-ghost">Send Password Reset Email</button>
           </div>
         </form>
+      </section>
+
+      <section class="glass-card p-24 mt-20">
+        <h3>Session &amp; Security Meta</h3>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-top:12px;">
+          <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
+            <div class="muted-text" style="font-size:12px;">Last Login</div>
+            <div style="font-weight:700;margin-top:4px;">${escapeHtml(lastLoginText)}</div>
+          </div>
+          <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
+            <div class="muted-text" style="font-size:12px;">Last Profile Update</div>
+            <div style="font-weight:700;margin-top:4px;">${escapeHtml(lastUpdatedText)}</div>
+          </div>
+          <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
+            <div class="muted-text" style="font-size:12px;">Device &amp; Browser</div>
+            <div style="font-weight:700;margin-top:4px;">${escapeHtml(sessionMeta.platform || navigator.platform || "Unknown")} · ${escapeHtml(browserName)}</div>
+          </div>
+          <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
+            <div class="muted-text" style="font-size:12px;">Screen &amp; Locale</div>
+            <div style="font-weight:700;margin-top:4px;">${escapeHtml(sessionMeta.screen || "-")} · ${escapeHtml(sessionMeta.language || navigator.language || "en")}</div>
+          </div>
+        </div>
       </section>
 
       <section class="glass-card p-24 mt-20">
@@ -304,6 +429,15 @@ export async function render({ container, actionsEl, user, profile, navigateTo }
       const typedUrl = String(fd.get("photoUrl") || "").trim();
       const nextPhoto = typedUrl ? typedUrl : photoUrl;
 
+      const parsedSkills = String(fd.get("skills") || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const parsedLanguages = String(fd.get("languages") || "")
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+
       const payload = {
         fullName: String(fd.get("fullName") || "").trim(),
         phone: String(fd.get("phone") || "").trim(),
@@ -316,6 +450,18 @@ export async function render({ container, actionsEl, user, profile, navigateTo }
         panNumber: String(fd.get("panNumber") || "").trim(),
         pfNumber: String(fd.get("pfNumber") || "").trim(),
         photoURL: isSafePhotoSrc(nextPhoto) ? nextPhoto : "",
+        emergencyContact: {
+          name: String(fd.get("emergencyName") || "").trim(),
+          relation: String(fd.get("emergencyRelation") || "").trim(),
+          phone: String(fd.get("emergencyPhone") || "").trim()
+        },
+        skills: parsedSkills,
+        languages: parsedLanguages,
+        documents: {
+          offerLetter: String(fd.get("docOffer") || "Pending"),
+          agreement: String(fd.get("docAgreement") || "Pending"),
+          bankDetails: String(fd.get("docBank") || "Pending")
+        },
         updatedAt: serverTimestamp()
       };
 
@@ -334,6 +480,14 @@ export async function render({ container, actionsEl, user, profile, navigateTo }
         panNumber = payload.panNumber;
         pfNumber = payload.pfNumber;
         photoUrl = payload.photoURL;
+        emergencyName = payload.emergencyContact.name;
+        emergencyRelation = payload.emergencyContact.relation;
+        emergencyPhone = payload.emergencyContact.phone;
+        skillsText = parsedSkills.join(", ");
+        languagesText = parsedLanguages.join(", ");
+        docOffer = payload.documents.offerLetter;
+        docAgreement = payload.documents.agreement;
+        docBank = payload.documents.bankDetails;
 
         window.dispatchEvent(
           new CustomEvent("webnocks:profile-updated", {
