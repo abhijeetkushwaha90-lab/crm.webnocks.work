@@ -33,6 +33,13 @@ function formatDateTimeSafe(value) {
   });
 }
 
+function getLocalDateKey(dateObj = new Date()) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+  const d = String(dateObj.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
 function detectBrowserName(userAgent = "") {
   const ua = String(userAgent || "");
   if (!ua) return "Unknown";
@@ -55,15 +62,13 @@ async function safeDocs(q) {
 }
 
 export async function render({ container, actionsEl, user, profile, navigateTo }) {
-  const role = profile.role || "employee";
+  const role = String(profile?.role || "employee").toLowerCase();
   const isStaff = role === "admin" || role === "management";
 
   actionsEl.innerHTML = `
-    <button type="button" id="dashRefreshBtn" class="btn-ghost">Refresh</button>
-    <button type="button" id="dashNewLeadBtn" class="btn-primary">+ New Lead</button>
+    <button type="button" id="dashRefreshBtn" class="btn-ghost" style="white-space:nowrap;">Refresh</button>
+    <button type="button" id="dashNewLeadBtn" class="btn-primary" style="white-space:nowrap;">+ New Lead</button>
   `;
-
-  document.getElementById("dashNewLeadBtn")?.addEventListener("click", () => navigateTo("leads"));
 
   const loadAndRender = async () => {
     container.innerHTML = `
@@ -112,7 +117,7 @@ export async function render({ container, actionsEl, user, profile, navigateTo }
 
     leadsDocs.forEach((docSnap) => {
       const data = docSnap.data();
-      const status = (data.status || "").toLowerCase();
+      const status = String(data.status || "").toLowerCase();
       if (status === "won") wonCount += 1;
       if (status === "lost") lostCount += 1;
 
@@ -127,9 +132,14 @@ export async function render({ container, actionsEl, user, profile, navigateTo }
       }
     });
 
-    const todayKey = now.toISOString().slice(0, 10);
+    const todayKey = getLocalDateKey(now);
     const todayRecords = attendanceDocs.filter((d) => d.data().dateKey === todayKey);
     const todayAttendance = todayRecords.length;
+    const myTodayRecord = todayRecords.find((d) => d.data().userId === user.uid)?.data();
+    const myAttLabel = myTodayRecord
+      ? myTodayRecord.checkOutAt ? "Done" : "Live"
+      : "Open";
+
     const activeProjects = projectsDocs.filter((d) => (d.data().status || "active") !== "completed").length;
 
     const usersMap = new Map(
@@ -149,7 +159,7 @@ export async function render({ container, actionsEl, user, profile, navigateTo }
       .sort((a, b) => (toDateSafe(b.createdAt)?.getTime() || 0) - (toDateSafe(a.createdAt)?.getTime() || 0))
       .slice(0, 8);
 
-    const myMeta = profile.lastSessionMeta || {};
+    const myMeta = profile?.lastSessionMeta || {};
     const myBrowser = detectBrowserName(myMeta.userAgent);
 
     container.innerHTML = `
@@ -168,7 +178,7 @@ export async function render({ container, actionsEl, user, profile, navigateTo }
 
         <article class="glass-card stat-card">
           <div class="stat-label">Attendance Today</div>
-          <div class="stat-value">${todayAttendance}</div>
+          <div class="stat-value">${isStaff ? todayAttendance : escapeHtml(myAttLabel)}</div>
           <div class="stat-meta">${isStaff ? "Checked-in records" : "Your check-in status"}</div>
         </article>
 
@@ -181,30 +191,36 @@ export async function render({ container, actionsEl, user, profile, navigateTo }
 
       <section class="glass-card p-24 mt-20">
         <div class="section-header">
-          <h3>Current Session & Login Details</h3>
-          <span class="badge status-active">${escapeHtml((profile.lastLoginMethod || "session").toUpperCase())}</span>
+          <h3>Current Session &amp; Login Details</h3>
+          <span class="badge status-active">${escapeHtml((profile?.lastLoginMethod || "session").toUpperCase())}</span>
         </div>
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-top:12px;">
           <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
             <div class="muted-text" style="font-size:12px;">Signed-In Account</div>
-            <div style="font-weight:700;margin-top:4px;">${escapeHtml(profile.fullName || user.email || user.uid)}</div>
+            <div style="font-weight:700;margin-top:4px;">${escapeHtml(profile?.fullName || user.email || user.uid)}</div>
             <div class="muted-text" style="font-size:12px;">${escapeHtml(user.email || "-")}</div>
           </div>
           <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
             <div class="muted-text" style="font-size:12px;">Last Login Time</div>
-            <div style="font-weight:700;margin-top:4px;">${escapeHtml(formatDateTimeSafe(profile.lastLoginAt))}</div>
+            <div style="font-weight:700;margin-top:4px;">${escapeHtml(formatDateTimeSafe(profile?.lastLoginAt))}</div>
             <div class="muted-text" style="font-size:12px;">Role: ${escapeHtml(role)}</div>
           </div>
           <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
-            <div class="muted-text" style="font-size:12px;">Device & Browser</div>
-            <div style="font-weight:700;margin-top:4px;">${escapeHtml(myMeta.platform || "Unknown")} · ${escapeHtml(myBrowser)}</div>
+            <div class="muted-text" style="font-size:12px;">Device &amp; Browser</div>
+            <div style="font-weight:700;margin-top:4px;">${escapeHtml(myMeta.platform || navigator.platform || "Unknown")} · ${escapeHtml(myBrowser)}</div>
             <div class="muted-text" style="font-size:12px;">Screen: ${escapeHtml(myMeta.screen || "-")}</div>
           </div>
           <div style="padding:12px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;">
-            <div class="muted-text" style="font-size:12px;">Locale & Mode</div>
-            <div style="font-weight:700;margin-top:4px;">${escapeHtml(myMeta.language || "en")}</div>
+            <div class="muted-text" style="font-size:12px;">Locale &amp; Mode</div>
+            <div style="font-weight:700;margin-top:4px;">${escapeHtml(myMeta.language || navigator.language || "en")}</div>
             <div class="muted-text" style="font-size:12px;">Today Logs: ${todayAttendance}</div>
           </div>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;">
+          <button type="button" class="btn-primary" data-dash-route="profile">Open Profile &amp; Reset Password</button>
+          <button type="button" class="btn-ghost" data-dash-route="attendance">Attendance</button>
+          <button type="button" class="btn-ghost" data-dash-route="leaves">Leaves</button>
+          <button type="button" class="btn-ghost" data-dash-route="salary">Salary &amp; Payslips</button>
         </div>
       </section>
 
@@ -326,9 +342,13 @@ export async function render({ container, actionsEl, user, profile, navigateTo }
       </section>
     `;
 
-    document.getElementById("viewAllLeadsBtn")?.addEventListener("click", () => navigateTo("leads"));
+    document.getElementById("viewAllLeadsBtn")?.addEventListener("click", () => navigateTo?.("leads"), { once: true });
+    container.querySelectorAll("[data-dash-route]").forEach((btn) => {
+      btn.addEventListener("click", () => navigateTo?.(btn.dataset.dashRoute), { once: true });
+    });
   };
 
   document.getElementById("dashRefreshBtn")?.addEventListener("click", loadAndRender);
+  document.getElementById("dashNewLeadBtn")?.addEventListener("click", () => navigateTo?.("leads"));
   await loadAndRender();
 }
