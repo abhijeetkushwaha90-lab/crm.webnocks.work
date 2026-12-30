@@ -26,6 +26,7 @@ const ROLE_ALLOWED_ROUTES = {
     "employees",
     "attendance",
     "leaves",
+    "salary",
     "invoices",
     "performance",
     "helpdesk",
@@ -62,6 +63,12 @@ const MODULE_LOADERS = {
 };
 
 let currentSession = null;
+let navigationSeq = 0;
+
+function normalizeRole(role) {
+  const clean = String(role || "employee").trim().toLowerCase();
+  return ROLE_ALLOWED_ROUTES[clean] ? clean : "employee";
+}
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -73,14 +80,19 @@ function escapeHtml(value) {
 
 function setSidebarOpen(open) {
   const sidebar = document.getElementById("sidebar");
+  const backdrop = document.getElementById("sidebarBackdrop");
   sidebar?.classList.toggle("open", open);
+  backdrop?.classList.toggle("open", open);
 }
 
 function applyRoleNavigation(role) {
-  const allowed = new Set(ROLE_ALLOWED_ROUTES[role] || ["dashboard"]);
+  const normalizedRole = normalizeRole(role);
+  const allowed = new Set(ROLE_ALLOWED_ROUTES[normalizedRole]);
   document.querySelectorAll(".nav-item").forEach((btn) => {
     const route = btn.dataset.route;
-    btn.classList.toggle("hidden", !allowed.has(route));
+    const isAllowed = allowed.has(route);
+    btn.classList.toggle("hidden", !isAllowed);
+    btn.setAttribute("aria-hidden", String(!isAllowed));
   });
 }
 
@@ -94,7 +106,7 @@ function renderFallbackModule(route, profile, message = "") {
       <h2>${escapeHtml(meta.title)}</h2>
       <p class="muted-text mt-8">
         Module <code>crm/js/${escapeHtml(route)}.js</code> is unavailable.
-        Signed in as <strong>${escapeHtml(profile.fullName || profile.email)}</strong> (${escapeHtml(profile.role)}).
+        Signed in as <strong>${escapeHtml(profile.fullName || profile.email)}</strong> (${escapeHtml(normalizeRole(profile.role))}).
       </p>
       ${message ? `<p class="text-danger small-text mt-8">${escapeHtml(message)}</p>` : ""}
     </section>
@@ -103,16 +115,25 @@ function renderFallbackModule(route, profile, message = "") {
 
 async function navigateTo(route) {
   if (!currentSession) return;
+  const seq = ++navigationSeq;
   const { user, profile } = currentSession;
-  const allowed = ROLE_ALLOWED_ROUTES[profile.role] || ["dashboard"];
-  const safeRoute = allowed.includes(route) ? route : "dashboard";
+  const role = normalizeRole(profile.role);
+  const allowed = ROLE_ALLOWED_ROUTES[role];
+  const cleanRoute = String(route || "dashboard").replace(/^#/, "").trim().toLowerCase();
+  const safeRoute = allowed.includes(cleanRoute) ? cleanRoute : "dashboard";
 
   if (window.location.hash !== `#${safeRoute}`) {
     window.location.hash = `#${safeRoute}`;
   }
 
   document.querySelectorAll(".nav-item").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.route === safeRoute);
+    const isActive = btn.dataset.route === safeRoute;
+    btn.classList.toggle("active", isActive);
+    if (isActive) {
+      btn.setAttribute("aria-current", "page");
+    } else {
+      btn.removeAttribute("aria-current");
+    }
   });
 
   const meta = ROUTE_META[safeRoute];
@@ -130,18 +151,20 @@ async function navigateTo(route) {
 
   const loader = MODULE_LOADERS[safeRoute];
   if (!loader) {
-    renderFallbackModule(safeRoute, profile);
+    if (seq === navigationSeq) renderFallbackModule(safeRoute, profile);
     return;
   }
 
   try {
     const mod = await loader();
+    if (seq !== navigationSeq) return;
     if (typeof mod.render === "function") {
-      await mod.render({ container, actionsEl, user, profile, navigateTo });
+      await mod.render({ container, actionsEl, user, profile: { ...profile, role }, navigateTo });
     } else {
       renderFallbackModule(safeRoute, profile, "Missing render() export.");
     }
   } catch (err) {
+    if (seq !== navigationSeq) return;
     console.warn(`Module ${safeRoute} failed to load:`, err?.message || err);
     renderFallbackModule(safeRoute, profile, err?.message || "Import error.");
   }
@@ -152,12 +175,13 @@ async function navigateTo(route) {
 function bindShellEvents() {
   document.getElementById("navMenu")?.addEventListener("click", (e) => {
     const btn = e.target.closest(".nav-item");
-    if (!btn) return;
+    if (!btn || btn.classList.contains("hidden")) return;
     navigateTo(btn.dataset.route);
   });
 
   document.getElementById("openSidebarBtn")?.addEventListener("click", () => setSidebarOpen(true));
   document.getElementById("closeSidebarBtn")?.addEventListener("click", () => setSidebarOpen(false));
+  document.getElementById("sidebarBackdrop")?.addEventListener("click", () => setSidebarOpen(false));
 
   document.getElementById("signOutBtn")?.addEventListener("click", async () => {
     if (currentSession?.user) {
@@ -177,13 +201,18 @@ bindShellEvents();
 requireAuthenticatedSession((session) => {
   currentSession = session;
   const { profile } = session;
+  const role = normalizeRole(profile.role);
 
+  const displayName = profile.fullName || profile.email || "User";
   const userNameEl = document.getElementById("userName");
   const userRoleEl = document.getElementById("userRole");
-  if (userNameEl) userNameEl.textContent = profile.fullName || profile.email;
-  if (userRoleEl) userRoleEl.textContent = (profile.role || "employee").toUpperCase();
+  const userAvatarEl = document.getElementById("userAvatar");
 
-  applyRoleNavigation(profile.role);
+  if (userNameEl) userNameEl.textContent = displayName;
+  if (userRoleEl) userRoleEl.textContent = role.toUpperCase();
+  if (userAvatarEl) userAvatarEl.textContent = displayName.charAt(0).toUpperCase() || "W";
+
+  applyRoleNavigation(role);
 
   const initialRoute = window.location.hash.replace(/^#/, "") || "dashboard";
   navigateTo(initialRoute);
