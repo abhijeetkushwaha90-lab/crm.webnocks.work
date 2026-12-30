@@ -43,8 +43,15 @@ function escapeCsvCell(value) {
   return `"${safe.replace(/"/g, '""')}"`;
 }
 
-function getTodayKey() {
-  return new Date().toISOString().slice(0, 10);
+function getTodayKey(dateObj = new Date()) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+  const d = String(dateObj.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function getCurrentMonthKey(dateObj = new Date()) {
+  return getTodayKey(dateObj).slice(0, 7);
 }
 
 function isLateCheckIn(dateObj) {
@@ -110,8 +117,9 @@ function getBreakBreakdownForUserDate(breaks, userId, dateKey, nowMs = Date.now(
 }
 
 function getRecordMetrics(record, breaks, nowMs = Date.now()) {
+  const todayKey = getTodayKey(new Date(nowMs));
   const start = toDateSafe(record.checkInAt);
-  const end = toDateSafe(record.checkOutAt) || (record.dateKey === getTodayKey() ? new Date(nowMs) : null);
+  const end = toDateSafe(record.checkOutAt) || (record.dateKey === todayKey ? new Date(nowMs) : null);
 
   let grossMinutes = 0;
   if (start && end) {
@@ -271,14 +279,34 @@ function buildDonutChartHtml({ netMinutes, bioMinutes, meetingMinutes, teaMinute
 }
 
 export async function render({ container, actionsEl, user, profile }) {
-  const role = profile.role || "employee";
+  const role = String(profile.role || "employee").toLowerCase();
   const isStaff = role === "admin" || role === "management";
-  let selectedMonth = new Date().toISOString().slice(0, 7);
+  let selectedMonth = getCurrentMonthKey();
   let showAllMonths = false;
   let workMode = "Office";
   let liveTimerId = null;
+  let isDisposed = false;
+
+  const cleanup = () => {
+    isDisposed = true;
+    if (liveTimerId) {
+      clearInterval(liveTimerId);
+      liveTimerId = null;
+    }
+  };
+
+  const setNotice = (message, isError = false) => {
+    const noticeEl = document.getElementById("attNoticeBanner");
+    if (!noticeEl) return;
+    noticeEl.textContent = message;
+    noticeEl.style.display = message ? "block" : "none";
+    noticeEl.style.color = isError ? "#991b1b" : "#0f766e";
+    noticeEl.style.background = isError ? "#fef2f2" : "#f0fdfa";
+    noticeEl.style.borderColor = isError ? "#fca5a5" : "#99f6e4";
+  };
 
   const loadAttendance = async () => {
+    if (isDisposed) return;
     if (liveTimerId) {
       clearInterval(liveTimerId);
       liveTimerId = null;
@@ -298,12 +326,32 @@ export async function render({ container, actionsEl, user, profile }) {
       ? collection(db, "attendanceBreaks")
       : query(collection(db, "attendanceBreaks"), where("userId", "==", user.uid));
 
-    const [recSnap, corrSnap, breakSnap, usersSnap] = await Promise.all([
-      getDocs(recordsQuery),
-      getDocs(correctionsQuery),
-      getDocs(breaksQuery),
-      isStaff ? getDocs(collection(db, "users")) : Promise.resolve({ docs: [] })
-    ]);
+    let recSnap;
+    let corrSnap;
+    let breakSnap;
+    let usersSnap = { docs: [] };
+
+    try {
+      [recSnap, corrSnap, breakSnap, usersSnap] = await Promise.all([
+        getDocs(recordsQuery),
+        getDocs(correctionsQuery),
+        getDocs(breaksQuery),
+        isStaff ? getDocs(collection(db, "users")) : Promise.resolve({ docs: [] })
+      ]);
+    } catch (err) {
+      if (isDisposed) return;
+      container.innerHTML = `
+        <section class="glass-card p-24">
+          <h3>Attendance Unavailable</h3>
+          <p class="text-danger mt-8">${escapeHtml(err?.message || "Failed to load attendance records.")}</p>
+          <button type="button" id="attRetryBtn" class="btn-primary mt-12">Retry</button>
+        </section>
+      `;
+      document.getElementById("attRetryBtn")?.addEventListener("click", loadAttendance, { once: true });
+      return;
+    }
+
+    if (isDisposed) return;
 
     const nameMap = new Map(
       usersSnap.docs.map((d) => [d.id, d.data().fullName || d.data().email || d.id])
@@ -324,30 +372,40 @@ export async function render({ container, actionsEl, user, profile }) {
       .filter((b) => showAllMonths || (b.dateKey || "").startsWith(selectedMonth))
       .sort((a, b) => (toDateSafe(b.startAt)?.getTime() || 0) - (toDateSafe(a.startAt)?.getTime() || 0));
 
-    const todayRecord = allRecords.find((r) => r.userId === user.uid && r.dateKey === getTodayKey());
+    const todayKey = getTodayKey();
+    const todayRecord = allRecords.find((r) => r.userId === user.uid && r.dateKey === todayKey);
     const hasCheckedIn = Boolean(todayRecord?.checkInAt);
     const hasCheckedOut = Boolean(todayRecord?.checkOutAt);
     const isShiftRunning = hasCheckedIn && !hasCheckedOut;
 
     const activeBreak = isShiftRunning
-      ? allBreaks.find((b) => b.userId === user.uid && b.dateKey === getTodayKey() && b.status === "active") || null
+      ? allBreaks.find((b) => b.userId === user.uid && b.dateKey === todayKey && b.status === "active") || null
       : null;
 
-    const bioMinutes = breaks
-      .filter((b) => b.breakType === "bio_break")
-      .reduce((s, b) => s + Number(b.durationMinutes || 0), 0);
-    const meetingMinutes = breaks
-      .filter((b) => b.breakType === "meeting_break")
-      .reduce((s, b) => s + Number(b.durationMinutes || 0), 0);
-    const teaMinutes = breaks
-      .filter((b) => b.breakType === "tea_break")
-      .reduce((s, b) => s + Number(b.durationMinutes || 0), 0);
+    const nowMs = Date.now();
+    const activeBreakElapsedMins = activeBreak
+      ? Math.max(0, Math.round((nowMs - (toDateSafe(activeBreak.startAt)?.getTime() || nowMs)) / 60000))
+      : 0;
 
-    const timing = calculateWorkedMinutes(records, allBreaks);
+    const sumBreakType = (typeKey) => {
+      const saved = breaks
+        .filter((b) => b.breakType === typeKey && b.status !== "active")
+        .reduce((s, b) => s + Number(b.durationMinutes || 0), 0);
+      const liveAdd = activeBreak && activeBreak.breakType === typeKey && (showAllMonths || todayKey.startsWith(selectedMonth))
+        ? activeBreakElapsedMins
+        : 0;
+      return saved + liveAdd;
+    };
+
+    const bioMinutes = sumBreakType("bio_break");
+    const meetingMinutes = sumBreakType("meeting_break");
+    const teaMinutes = sumBreakType("tea_break");
+
+    const timing = calculateWorkedMinutes(records, allBreaks, nowMs);
     const lateCount = records.filter((r) => r.isLate).length;
     const quotaPct = Math.min(100, Math.round((timing.breakMinutes / DAILY_BREAK_QUOTA_MINUTES) * 100));
 
-    const todayMetrics = todayRecord ? getRecordMetrics(todayRecord, allBreaks) : null;
+    const todayMetrics = todayRecord ? getRecordMetrics(todayRecord, allBreaks, nowMs) : null;
     const todayRemaining9h = todayMetrics ? Math.max(0, SHIFT_TARGET_MINUTES - todayMetrics.netMinutes) : SHIFT_TARGET_MINUTES;
     const todayPct9h = todayMetrics ? Math.min(100, Math.round((todayMetrics.netMinutes / SHIFT_TARGET_MINUTES) * 100)) : 0;
 
@@ -372,9 +430,9 @@ export async function render({ container, actionsEl, user, profile }) {
     const activeBreakStartMs = toDateSafe(activeBreak?.startAt)?.getTime() || 0;
 
     const initialClockText = activeBreak
-      ? formatElapsedHms(activeBreakStartMs, Date.now())
+      ? formatElapsedHms(activeBreakStartMs, nowMs)
       : isShiftRunning
-        ? formatElapsedHms(checkInMs, Date.now())
+        ? formatElapsedHms(checkInMs, nowMs)
         : hasCheckedOut
           ? formatElapsedHms(checkInMs, checkOutMs)
           : "00:00:00";
@@ -409,12 +467,11 @@ export async function render({ container, actionsEl, user, profile }) {
       (a, b) => (b.dateKey || "").localeCompare(a.dateKey || "") || (toDateSafe(b.checkInAt)?.getTime() || 0) - (toDateSafe(a.checkInAt)?.getTime() || 0)
     )[0] || null;
 
-    const lastMetrics = lastRecord ? getRecordMetrics(lastRecord, allBreaks) : null;
+    const lastMetrics = lastRecord ? getRecordMetrics(lastRecord, allBreaks, nowMs) : null;
     const lastMemberName = lastRecord ? (nameMap.get(lastRecord.userId) || lastRecord.userId) : "-";
     const monthlySummary = buildMonthlySummaryRows(records, allBreaks, nameMap);
     const periodLabel = showAllMonths ? "All Months" : selectedMonth;
 
-    // Show red 9h warning strictly after shift completion (Check Out) for a completed under-9h shift
     const showRedWarning = Boolean(todayMetrics?.isCompleted && todayMetrics?.isUnder9h);
     const warningMessage = todayMetrics?.isCompleted && todayMetrics?.isUnder9h
       ? `Completed shift net time is ${formatDurationHm(todayMetrics.netMinutes)}, which is ${formatDurationHm(todayMetrics.shortfallMinutes)} short of the 9h 00m requirement.`
@@ -424,6 +481,8 @@ export async function render({ container, actionsEl, user, profile }) {
     const canEndBreak = isShiftRunning && Boolean(activeBreak);
 
     container.innerHTML = `
+      <div id="attNoticeBanner" style="display:none;padding:12px 16px;border-radius:12px;border:1px solid #99f6e4;font-size:13px;font-weight:600;margin-bottom:14px;"></div>
+
       ${
         showRedWarning
           ? `
@@ -616,7 +675,7 @@ export async function render({ container, actionsEl, user, profile }) {
                             <td>${escapeHtml(BREAK_LABELS[b.breakType] || b.breakType || "-")}</td>
                             <td>${escapeHtml(formatTimeSafe(b.startAt))}</td>
                             <td>${escapeHtml(formatTimeSafe(b.endAt))}</td>
-                            <td>${Number(b.durationMinutes || 0)} min</td>
+                            <td>${b.status === "active" && isShiftRunning ? `${activeBreakElapsedMins} min (live)` : `${Number(b.durationMinutes || 0)} min`}</td>
                             <td>${b.status === "active" && isShiftRunning ? `<span class="badge status-pending">Active</span>` : `<span class="badge status-active">Completed</span>`}</td>
                           </tr>
                         `
@@ -650,7 +709,7 @@ export async function render({ container, actionsEl, user, profile }) {
                   ? `<tr><td colspan="8" class="muted-text">No records for this period.</td></tr>`
                   : records
                       .map((r) => {
-                        const m = getRecordMetrics(r, allBreaks);
+                        const m = getRecordMetrics(r, allBreaks, nowMs);
                         const statusBadge = m.isUnder9h
                           ? `<span class="badge" style="background:#fee2e2;color:#991b1b;border:1px solid #fca5a5;">Under 9h</span>`
                           : r.isLate
@@ -679,7 +738,7 @@ export async function render({ container, actionsEl, user, profile }) {
       <section class="glass-card p-24 mt-20">
         <h3>Request Attendance Correction</h3>
         <form id="correctionForm" class="inline-form mt-12">
-          <input name="dateKey" type="date" class="input-field" value="${getTodayKey()}" required />
+          <input name="dateKey" type="date" class="input-field" value="${todayKey}" required />
           <input name="reason" class="input-field" placeholder="Reason (missed check-out, under 9h note, travel)" required />
           <button type="submit" class="btn-primary">Submit Request</button>
         </form>
@@ -726,12 +785,13 @@ export async function render({ container, actionsEl, user, profile }) {
     `;
 
     const updateLiveClock = () => {
+      const tickNow = Date.now();
       const clockEl = document.getElementById("liveShiftClock");
       if (clockEl) {
         if (activeBreak) {
-          clockEl.textContent = formatElapsedHms(activeBreakStartMs, Date.now());
+          clockEl.textContent = formatElapsedHms(activeBreakStartMs, tickNow);
         } else if (isShiftRunning) {
-          clockEl.textContent = formatElapsedHms(checkInMs, Date.now());
+          clockEl.textContent = formatElapsedHms(checkInMs, tickNow);
         } else if (hasCheckedOut) {
           clockEl.textContent = formatElapsedHms(checkInMs, checkOutMs);
         } else {
@@ -739,7 +799,7 @@ export async function render({ container, actionsEl, user, profile }) {
         }
       }
       if (todayRecord && isShiftRunning) {
-        const m = getRecordMetrics(todayRecord, allBreaks, Date.now());
+        const m = getRecordMetrics(todayRecord, allBreaks, tickNow);
         const netEl = document.getElementById("liveNetHours");
         const metaEl = document.getElementById("live9hMeta");
         if (netEl) netEl.textContent = formatDurationHm(m.netMinutes);
@@ -760,7 +820,7 @@ export async function render({ container, actionsEl, user, profile }) {
     });
 
     document.getElementById("attMonthFilter")?.addEventListener("change", (e) => {
-      selectedMonth = e.target.value || new Date().toISOString().slice(0, 7);
+      selectedMonth = e.target.value || getCurrentMonthKey();
       loadAttendance();
     }, { once: true });
 
@@ -770,94 +830,107 @@ export async function render({ container, actionsEl, user, profile }) {
     }, { once: true });
 
     document.getElementById("attExportCsvBtn")?.addEventListener("click", async () => {
-      const headers = [
-        "Member Name",
-        "Date",
-        "Work Mode",
-        "Check In",
-        "Check Out",
-        "Gross Hours",
-        "Bio Break (min)",
-        "Meeting Break (min)",
-        "Tea Break (min)",
-        "Total Break (min)",
-        "Net Worked Hours",
-        "9h Target Status",
-        "Overtime Hours",
-        "Late Status"
-      ];
-
-      const rows = records.map((r) => {
-        const m = getRecordMetrics(r, allBreaks);
-        return [
-          nameMap.get(r.userId) || r.userId,
-          r.dateKey || "-",
-          r.workMode || "Office",
-          formatTimeSafe(r.checkInAt),
-          formatTimeSafe(r.checkOutAt),
-          formatDurationHm(m.grossMinutes),
-          m.breakdown.bio,
-          m.breakdown.meeting,
-          m.breakdown.tea,
-          m.breakdown.total,
-          formatDurationHm(m.netMinutes),
-          m.isCompleted ? (m.isUnder9h ? `Under 9h (Short ${formatDurationHm(m.shortfallMinutes)})` : "9h Met") : "In Progress",
-          formatDurationHm(m.overtimeMinutes),
-          r.isLate ? "Late" : "On Time"
+      try {
+        const headers = [
+          "Member Name",
+          "Date",
+          "Work Mode",
+          "Check In",
+          "Check Out",
+          "Gross Hours",
+          "Bio Break (min)",
+          "Meeting Break (min)",
+          "Tea Break (min)",
+          "Total Break (min)",
+          "Net Worked Hours",
+          "9h Target Status",
+          "Overtime Hours",
+          "Late Status"
         ];
-      });
 
-      const csvContent = [headers, ...rows]
-        .map((row) => row.map(escapeCsvCell).join(","))
-        .join("\n");
+        const rows = records.map((r) => {
+          const m = getRecordMetrics(r, allBreaks, Date.now());
+          return [
+            nameMap.get(r.userId) || r.userId,
+            r.dateKey || "-",
+            r.workMode || "Office",
+            formatTimeSafe(r.checkInAt),
+            formatTimeSafe(r.checkOutAt),
+            formatDurationHm(m.grossMinutes),
+            m.breakdown.bio,
+            m.breakdown.meeting,
+            m.breakdown.tea,
+            m.breakdown.total,
+            formatDurationHm(m.netMinutes),
+            m.isCompleted ? (m.isUnder9h ? `Under 9h (Short ${formatDurationHm(m.shortfallMinutes)})` : "9h Met") : "In Progress",
+            formatDurationHm(m.overtimeMinutes),
+            r.isLate ? "Late" : "On Time"
+          ];
+        });
 
-      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = `webnocks-attendance-report-${showAllMonths ? "all-months" : selectedMonth}.csv`;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
+        const csvContent = [headers, ...rows]
+          .map((row) => row.map(escapeCsvCell).join(","))
+          .join("\n");
 
-      await logActivity(user.uid, "attendance.report_export", "attendance", periodLabel, {
-        rowsCount: rows.length
-      });
+        const blob = new Blob(["\uFEFF" + csvContent], { type: "text/csv;charset=utf-8;" });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = `webnocks-attendance-report-${showAllMonths ? "all-months" : selectedMonth}.csv`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        URL.revokeObjectURL(url);
+
+        await logActivity(user.uid, "attendance.report_export", "attendance", periodLabel, {
+          rowsCount: rows.length
+        });
+        setNotice("Attendance report exported.");
+      } catch (err) {
+        setNotice(err?.message || "Failed to export report.", true);
+      }
     });
 
     const startBreakByType = async (breakType) => {
       if (!canStartBreak) return;
-      const todayKey = getTodayKey();
-      const ref = await addDoc(collection(db, "attendanceBreaks"), {
-        userId: user.uid,
-        dateKey: todayKey,
-        breakType,
-        status: "active",
-        startAt: new Date(),
-        endAt: null,
-        durationMinutes: 0,
-        createdAt: serverTimestamp()
-      });
-      await logActivity(user.uid, "attendance.break_start", "attendanceBreak", ref.id, { dateKey: todayKey, breakType });
-      await loadAttendance();
+      try {
+        const key = getTodayKey();
+        const ref = await addDoc(collection(db, "attendanceBreaks"), {
+          userId: user.uid,
+          dateKey: key,
+          breakType,
+          status: "active",
+          startAt: new Date(),
+          endAt: null,
+          durationMinutes: 0,
+          createdAt: serverTimestamp()
+        });
+        await logActivity(user.uid, "attendance.break_start", "attendanceBreak", ref.id, { dateKey: key, breakType });
+        await loadAttendance();
+      } catch (err) {
+        setNotice(err?.message || "Could not start break.", true);
+      }
     };
 
     const endActiveBreak = async () => {
       if (!canEndBreak || !activeBreak) return;
-      const startMs = toDateSafe(activeBreak.startAt)?.getTime() || Date.now();
-      const durationMinutes = Math.max(1, Math.round((Date.now() - startMs) / 60000));
-      await updateDoc(doc(db, "attendanceBreaks", activeBreak.id), {
-        status: "completed",
-        endAt: new Date(),
-        durationMinutes,
-        updatedAt: serverTimestamp()
-      });
-      await logActivity(user.uid, "attendance.break_end", "attendanceBreak", activeBreak.id, {
-        breakType: activeBreak.breakType,
-        durationMinutes
-      });
-      await loadAttendance();
+      try {
+        const startMs = toDateSafe(activeBreak.startAt)?.getTime() || Date.now();
+        const durationMinutes = Math.max(1, Math.round((Date.now() - startMs) / 60000));
+        await updateDoc(doc(db, "attendanceBreaks", activeBreak.id), {
+          status: "completed",
+          endAt: new Date(),
+          durationMinutes,
+          updatedAt: serverTimestamp()
+        });
+        await logActivity(user.uid, "attendance.break_end", "attendanceBreak", activeBreak.id, {
+          breakType: activeBreak.breakType,
+          durationMinutes
+        });
+        await loadAttendance();
+      } catch (err) {
+        setNotice(err?.message || "Could not end break.", true);
+      }
     };
 
     document.getElementById("startBreakBtn")?.addEventListener("click", async () => {
@@ -875,83 +948,90 @@ export async function render({ container, actionsEl, user, profile }) {
     document.getElementById("bannerEndBreakBtn")?.addEventListener("click", endActiveBreak, { once: true });
 
     document.getElementById("attCheckInBtn")?.addEventListener("click", async () => {
-      const todayKey = getTodayKey();
-      const existing = allRecords.find(
-        (d) => d.userId === user.uid && d.dateKey === todayKey
-      );
+      const key = getTodayKey();
+      const existing = allRecords.find((d) => d.userId === user.uid && d.dateKey === key);
       if (existing) {
-        alert("Only one check-in is allowed per day.");
+        setNotice("Only one check-in is allowed per day.", true);
         return;
       }
-      const now = new Date();
-      const late = isLateCheckIn(now);
-      const selectedMode = document.getElementById("attWorkModeSelect")?.value === "WFH" ? "WFH" : "Office";
-      const ref = await addDoc(collection(db, "attendance"), {
-        userId: user.uid,
-        dateKey: todayKey,
-        workMode: selectedMode,
-        checkInAt: now,
-        checkOutAt: null,
-        isLate: late,
-        createdAt: serverTimestamp()
-      });
-      await logActivity(user.uid, "attendance.checkin", "attendance", ref.id, { dateKey: todayKey, isLate: late, workMode: selectedMode });
-      await loadAttendance();
+      try {
+        const now = new Date();
+        const late = isLateCheckIn(now);
+        const selectedMode = document.getElementById("attWorkModeSelect")?.value === "WFH" ? "WFH" : "Office";
+        const ref = await addDoc(collection(db, "attendance"), {
+          userId: user.uid,
+          dateKey: key,
+          workMode: selectedMode,
+          checkInAt: now,
+          checkOutAt: null,
+          isLate: late,
+          createdAt: serverTimestamp()
+        });
+        await logActivity(user.uid, "attendance.checkin", "attendance", ref.id, { dateKey: key, isLate: late, workMode: selectedMode });
+        await loadAttendance();
+      } catch (err) {
+        setNotice(err?.message || "Check-in failed.", true);
+      }
     }, { once: true });
 
     document.getElementById("attCheckOutBtn")?.addEventListener("click", async () => {
-      const todayKey = getTodayKey();
-      const existing = allRecords.find(
-        (d) => d.userId === user.uid && d.dateKey === todayKey
-      );
+      const key = getTodayKey();
+      const existing = allRecords.find((d) => d.userId === user.uid && d.dateKey === key);
       if (!existing) {
-        alert("Please check in first.");
+        setNotice("Please check in first.", true);
         return;
       }
       if (existing.checkOutAt) {
-        alert("Today's check-out is already locked.");
+        setNotice("Today's check-out is already locked.", true);
         return;
       }
+      try {
+        const openBreaks = allBreaks.filter(
+          (b) => b.userId === user.uid && b.dateKey === key && b.status === "active"
+        );
+        const now = new Date();
+        for (const b of openBreaks) {
+          const startMs = toDateSafe(b.startAt)?.getTime() || now.getTime();
+          const durationMinutes = Math.max(1, Math.round((now.getTime() - startMs) / 60000));
+          await updateDoc(doc(db, "attendanceBreaks", b.id), {
+            status: "completed",
+            endAt: now,
+            durationMinutes,
+            updatedAt: serverTimestamp()
+          });
+        }
 
-      const openBreaks = allBreaks.filter(
-        (b) => b.userId === user.uid && b.dateKey === todayKey && b.status === "active"
-      );
-      const now = new Date();
-      for (const b of openBreaks) {
-        const startMs = toDateSafe(b.startAt)?.getTime() || now.getTime();
-        const durationMinutes = Math.max(1, Math.round((now.getTime() - startMs) / 60000));
-        await updateDoc(doc(db, "attendanceBreaks", b.id), {
-          status: "completed",
-          endAt: now,
-          durationMinutes,
+        await updateDoc(doc(db, "attendance", existing.id), {
+          checkOutAt: now,
           updatedAt: serverTimestamp()
         });
+        await logActivity(user.uid, "attendance.checkout", "attendance", existing.id, { dateKey: key });
+        await loadAttendance();
+      } catch (err) {
+        setNotice(err?.message || "Check-out failed.", true);
       }
-
-      await updateDoc(doc(db, "attendance", existing.id), {
-        checkOutAt: now,
-        updatedAt: serverTimestamp()
-      });
-      await logActivity(user.uid, "attendance.checkout", "attendance", existing.id, { dateKey: todayKey });
-      await loadAttendance();
     }, { once: true });
 
     document.getElementById("correctionForm")?.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const data = new FormData(e.target);
-      const dateKey = String(data.get("dateKey") || "");
-      const reason = String(data.get("reason") || "").trim();
-      const ref = await addDoc(collection(db, "attendanceCorrections"), {
-        userId: user.uid,
-        dateKey,
-        reason,
-        status: "pending",
-        createdAt: serverTimestamp()
-      });
-      await logActivity(user.uid, "attendance.correction_request", "attendanceCorrection", ref.id, { dateKey });
-      document.getElementById("correctionFeedback").textContent = "Correction request submitted.";
-      e.target.reset();
-      await loadAttendance();
+      try {
+        const data = new FormData(e.target);
+        const dateKey = String(data.get("dateKey") || "");
+        const reason = String(data.get("reason") || "").trim();
+        const ref = await addDoc(collection(db, "attendanceCorrections"), {
+          userId: user.uid,
+          dateKey,
+          reason,
+          status: "pending",
+          createdAt: serverTimestamp()
+        });
+        await logActivity(user.uid, "attendance.correction_request", "attendanceCorrection", ref.id, { dateKey });
+        document.getElementById("correctionFeedback").textContent = "Correction request submitted.";
+        e.target.reset();
+        await loadAttendance();
+      } catch (err) {
+        document.getElementById("correctionFeedback").textContent = err?.message || "Failed to submit correction.";
+      }
     });
 
     container.querySelectorAll("[data-corr-action]").forEach((btn) => {
@@ -960,16 +1040,21 @@ export async function render({ container, actionsEl, user, profile }) {
         const corrId = btn.closest("tr")?.dataset.corrId;
         const nextStatus = btn.dataset.corrAction;
         if (!corrId) return;
-        await updateDoc(doc(db, "attendanceCorrections", corrId), {
-          status: nextStatus,
-          reviewedBy: user.uid,
-          updatedAt: serverTimestamp()
-        });
-        await logActivity(user.uid, `attendance.correction_${nextStatus}`, "attendanceCorrection", corrId);
-        await loadAttendance();
+        try {
+          await updateDoc(doc(db, "attendanceCorrections", corrId), {
+            status: nextStatus,
+            reviewedBy: user.uid,
+            updatedAt: serverTimestamp()
+          });
+          await logActivity(user.uid, `attendance.correction_${nextStatus}`, "attendanceCorrection", corrId);
+          await loadAttendance();
+        } catch (err) {
+          setNotice(err?.message || "Could not update correction.", true);
+        }
       });
     });
   };
 
   await loadAttendance();
+  return cleanup;
 }
