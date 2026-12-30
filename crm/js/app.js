@@ -68,6 +68,7 @@ const MODULE_LOADERS = {
 
 let currentSession = null;
 let navigationSeq = 0;
+let shellBound = false;
 
 function normalizeRole(role) {
   const clean = String(role || "employee").trim().toLowerCase();
@@ -110,7 +111,7 @@ function renderFallbackModule(route, profile, message = "") {
       <h2>${escapeHtml(meta.title)}</h2>
       <p class="muted-text mt-8">
         Module <code>crm/js/${escapeHtml(route)}.js</code> is unavailable.
-        Signed in as <strong>${escapeHtml(profile.fullName || profile.email)}</strong> (${escapeHtml(normalizeRole(profile.role))}).
+        Signed in as <strong>${escapeHtml(profile.fullName || profile.email || "User")}</strong> (${escapeHtml(normalizeRole(profile.role))}).
       </p>
       ${message ? `<p class="text-danger small-text mt-8">${escapeHtml(message)}</p>` : ""}
     </section>
@@ -177,6 +178,9 @@ async function navigateTo(route) {
 }
 
 function bindShellEvents() {
+  if (shellBound) return;
+  shellBound = true;
+
   document.getElementById("navMenu")?.addEventListener("click", (e) => {
     const btn = e.target.closest(".nav-item");
     if (!btn || btn.classList.contains("hidden")) return;
@@ -188,16 +192,24 @@ function bindShellEvents() {
     document.getElementById("userName")?.closest(".sidebar-footer, .user-card, [data-user-card]");
   if (userCard) {
     userCard.style.cursor = "pointer";
-    userCard.addEventListener("click", () => navigateTo("profile"));
+    userCard.addEventListener("click", (e) => {
+      if (e.target.closest("#signOutBtn")) return;
+      navigateTo("profile");
+    });
   }
 
   document.getElementById("openSidebarBtn")?.addEventListener("click", () => setSidebarOpen(true));
   document.getElementById("closeSidebarBtn")?.addEventListener("click", () => setSidebarOpen(false));
   document.getElementById("sidebarBackdrop")?.addEventListener("click", () => setSidebarOpen(false));
 
-  document.getElementById("signOutBtn")?.addEventListener("click", async () => {
+  document.getElementById("signOutBtn")?.addEventListener("click", async (e) => {
+    e.stopPropagation();
     if (currentSession?.user) {
-      await logActivity(currentSession.user.uid, "auth.signout", "user", currentSession.user.uid);
+      try {
+        await logActivity(currentSession.user.uid, "auth.signout", "user", currentSession.user.uid);
+      } catch {
+        // Ignore logging failure during sign out
+      }
     }
     await signOutUser(true);
   });
